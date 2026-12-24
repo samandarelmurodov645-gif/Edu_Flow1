@@ -1,0 +1,393 @@
+(()=>{
+const C=window.MS_CONFIG, app=document.getElementById('app'), top_=document.getElementById('top'), pad=document.getElementById('pad');
+let session=null; try{session=JSON.parse(localStorage.getItem('ms_session'))}catch(e){}
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const math=el=>renderMathInElement(el,{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false});
+const tex=s=>katex.renderToString(s,{throwOnError:false});
+const date=s=>new Date(s).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const LV=['','Тренировка','Развитие','Повышенный','Контроль'];
+const ordT=(a,b)=>((a.level??2)-(b.level??2))||(a.id-b.id);
+function topicStat(tests,by){const bs=tests.map(t=>by[t.id]?Math.max(...by[t.id].map(a=>a.max?Math.round(a.score/a.max*1000)/10:0)):null);
+  const need=Math.min(2,tests.length)||1,passed=bs.filter(b=>b!==null&&b>=80).length,tried=bs.filter(b=>b!==null).length;
+  const prog=Math.min(1,bs.reduce((m,b)=>m+(b===null?0:Math.min(b,80)/80),0)/need);
+  return{bs,need,passed,tried,prog:Math.round(prog*100),status:passed>=need?'done':tried?'going':'new'}}
+const ST={done:['освоена','good'],going:['в процессе','mid'],new:['новая','']};
+const mdl=s=>{const out=[];let ul=[],ex=[],tb=[];
+  const fl=()=>{if(ul.length)out.push('<ul>'+ul.map(x=>'<li>'+inl(x)+'</li>').join('')+'</ul>');if(ex.length)out.push('<div class="ex">'+ex.map(inl).join('<br>')+'</div>');
+    if(tb.length)out.push('<table class="lt">'+tb.filter(l=>!/^\|[-|\s]+\|$/.test(l)).map((l,k)=>'<tr>'+l.split('|').slice(1,-1).map(c=>(k?'<td>':'<th>')+inl(c.trim())+(k?'</td>':'</th>')).join('')+'</tr>').join('')+'</table>');ul=[];ex=[];tb=[]};
+  String(s||'').split('\n').forEach(l=>{
+    if(/^- /.test(l)){if(ex.length||tb.length)fl();ul.push(l.slice(2))}
+    else if(/^> ?/.test(l)){if(ul.length||tb.length)fl();ex.push(l.replace(/^> ?/,''))}
+    else if(/^\|/.test(l)){if(ul.length||ex.length)fl();tb.push(l)}
+    else{fl();if(/^## /.test(l))out.push('<h4>'+inl(l.slice(3))+'</h4>');else if(l.trim())out.push('<p>'+inl(l)+'</p>')}});
+  fl();return out.join('')};
+const inl=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const fmtT=n=>n==null?'—':n<60?n+' с':Math.floor(n/60)+' мин'+(n%60?' '+n%60+' с':'');
+const tOf=a=>a.active!=null?a.active:a.secs;
+const isFast=a=>{const t=tOf(a);return t!=null&&t<(a.detail?a.detail.length:1)*4};
+const pct=(a)=>Math.round(a.score/a.max*1000)/10;
+// approximate: the real exam scores with the Rasch model; we apply its thresholds to the percentage
+const certLevel=p=>p>=70?'A+':p>=65?'A':p>=60?'B+':p>=55?'B':p>=50?'C+':p>=46?'C':'ниже C';
+// school classes: 5-point grade from the percentage (85/70/50)
+const gradeOf=p=>p>=85?'5':p>=70?'4':p>=50?'3':'2';
+const isCert=c=>!c||c==='cert';
+const lvl=(c,p)=>isCert(c)?certLevel(p):'оценка '+gradeOf(p);
+const CATS=[['cert','Нац. сертификат'],['5','5 класс'],['6','6 класс'],['7','7 класс'],['8','8 класс'],['9','9 класс']];
+const catName=c=>(CATS.find(x=>x[0]===(c||'cert'))||[0,'—'])[1];
+const ownCat=cl=>{const m=String(cl||'').match(/\b([5-9])/);return /сертиф/i.test(cl||'')?'cert':m?m[1]:'cert'};
+
+async function rpc(fn,args={}){
+  if(!C.url)throw new Error('Сайт ещё не подключён к базе (config.js)');
+  const res=await fetch(C.url+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'Content-Type':'application/json',apikey:C.key,...(C.key.startsWith('eyJ')?{Authorization:'Bearer '+C.key}:{})},body:JSON.stringify(args)});
+  const data=await res.json().catch(()=>null);
+  if(!res.ok){if(data&&data.message==='AUTH'){logout();throw new Error('Войдите заново')}throw new Error(data?.message||'Ошибка сервера. Проверьте интернет.')}
+  if(data&&data.error)throw new Error(data.error);
+  return data;
+}
+const auth=(fn,a={})=>rpc(fn,{p_token:session.token,...a});
+function logout(){store.del('ms_session');session=null;location.hash='';route()}
+function header(){
+  const page=location.hash.slice(1).split('/')[0]||'home';
+  const tab=(h,t,on)=>`<a href="#${h}" class="${on?'on':''}">${t}</a>`;
+  top_.innerHTML=`<a class="brand" href="#home"><i>∑</i><span>Математика<small>тесты и подготовка</small></span></a>`+(session?`<nav>${tab('home','Тесты',page!=='dash')}${session.role==='teacher'?tab('dash','Дашборд',page==='dash'):''}</nav>
+  <span class="who">${esc(session.name)}<small>${esc(session.class)}</small></span><button type="button" id="out">Выйти</button>`:'');
+  const o=document.getElementById('out');if(o)o.onclick=async()=>{try{await auth('ms_logout')}catch(e){}logout()};
+}
+const closeModal=()=>document.getElementById('modal')?.remove();
+function ask(html,yes,no='Вернуться к тесту'){
+  closeModal();
+  const m=document.createElement('div');m.id='modal';m.innerHTML=`<div class="box" role="dialog" aria-modal="true">${html}<div class="row end"><button type="button" class="ghost" id="no">${no}</button><button type="button" id="yes">${yes}</button></div></div>`;
+  document.body.appendChild(m);
+  return new Promise(res=>{const done=v=>{m.remove();res(v)};
+    m.onclick=e=>{if(e.target===m)done(false);const g=e.target.closest('[data-jump]');if(g){done(false);document.getElementById('q'+g.dataset.jump).scrollIntoView({behavior:'smooth'})}};
+    m.querySelector('#no').onclick=()=>done(false);m.querySelector('#yes').onclick=()=>done(true)});
+}
+
+// ---------- sign in / sign up
+function authView(reg){
+  app.innerHTML=`<div class="auth"><section class="hero"><h1>Тесты по математике</h1>
+  <ul><li>Тесты для 5–9 классов и варианты национального сертификата</li><li>Сразу после сдачи — результат и разбор каждой ошибки</li><li>Для сертификата — примерный уровень от C до A+</li></ul></section>
+  <div class="card"><h2>${reg?'Регистрация':'Вход'}</h2><form id="f">
+  ${reg?'<label>Имя и фамилия</label><input name="name" required maxlength="80"><label>Что вы готовите?</label><select name="class" required><option value="">Выберите…</option><option>5 класс</option><option>6 класс</option><option>7 класс</option><option>8 класс</option><option>9 класс</option><option>Нац. сертификат</option></select>':''}
+  <label>Логин (придумайте, без пробелов)</label><input name="login" required autocomplete="username" autocapitalize="none" maxlength="30">
+  <label>Пароль (не меньше 6 символов)</label><input name="pw" type="password" required minlength="6" autocomplete="${reg?'new-password':'current-password'}">
+  <p class="err" id="e"></p><button class="wide-btn">${reg?'Создать аккаунт':'Войти'}</button></form>
+  <p class="center"><a href="#${reg?'login':'register'}">${reg?'У меня уже есть аккаунт':'Впервые здесь? Зарегистрироваться'}</a></p></div></div>`;
+  document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();const d=new FormData(ev.target);
+    try{session=await rpc(reg?'ms_register':'ms_login',reg?{p_login:d.get('login'),p_name:d.get('name'),p_class:d.get('class'),p_password:d.get('pw')}:{p_login:d.get('login'),p_password:d.get('pw')});
+      store.set('ms_session',session);location.hash='home';route()}catch(e){document.getElementById('e').textContent=e.message}};
+}
+
+// ---------- list of tests
+let show='all', cat=null;
+const tone=(p,c)=>isCert(c)?(p>=55?'good':p>=46?'mid':'low'):(p>=70?'good':p>=50?'mid':'low');
+async function home(){
+  const h=await auth('ms_home');
+  draw(h);
+}
+function draw(h){
+  const by={};h.attempts.forEach(a=>(by[a.test_id]??=[]).push(a));
+  const catOf=t=>t.mix?'cert':(t.category||'cert');
+  const cnt=c=>h.tests.filter(t=>!t.mix&&!t.rev&&(c==='all'||t.category===c)).length;
+  if(cat===null){cat=store.get('ms_cat_'+session.login);if(!cat){const o=ownCat(session.class);cat=session.role==='teacher'?'all':o}}
+  const chips=[['all','Все тесты'],...CATS];
+  if(!chips.some(([k])=>k===cat))cat='all';
+  const vis=t=>cat==='all'||catOf(t)===cat;
+  const open=h.tests.filter(t=>t.published&&!t.mix&&!t.rev&&vis(t)),solved=open.filter(t=>by[t.id]),bests=h.tests.filter(t=>(t.published||t.mix)&&vis(t)&&by[t.id]).map(t=>Math.max(...by[t.id].map(pct)));
+  const avg=bests.length?Math.round(bests.reduce((a,b)=>a+b,0)/bests.length*10)/10:null;
+  const draftN=t=>Object.values(store.get(`ms_draft_${session.login}_${t.id}`)||{}).filter(v=>String(v).trim()).length;
+  const card=t=>{const a=by[t.id]||[],last=a[0],best=a.length?Math.max(...a.map(pct)):null,d=draftN(t),c=catOf(t);
+    const [name,...rest]=t.title.split(' — ');
+    return `<article class="test ${a.length?'done':''}" data-s="${a.length?'done':'new'}"><header><b>${esc(name)}</b>${a.length?`<span class="badge ${tone(best,c)}">${lvl(c,best)}</span>`:d?'<span class="badge draft">черновик</span>':''}</header>
+    <div class="muted">${cat==='all'&&!t.mix?esc(catName(c))+' · ':''}${esc(rest.join(' — '))}${t.published||t.mix?'':' · скрыт от учеников'}</div>
+    <div class="meta">${a.length?`Лучший результат <b>${best}%</b> · попыток: ${a.length}`:d?`Заполнено ответов: ${d}`:`${t.questions} заданий`}</div>
+    <div class="bar"><i class="${a.length?tone(best,c):''}" style="width:${a.length?best:0}%"></i></div>
+    <div class="row"><button type="button" data-t="${t.id}" class="${a.length?'ghost':''}">${d?'Продолжить':a.length?'Пересдать':'Решать'}</button>${last?`<button type="button" class="link" data-a="${last.id}">Разбор ошибок</button>`:''}</div></article>`};
+  const groups=list=>{const gs=new Map();
+    list.slice().sort((a,b)=>(b.mix-a.mix)||(CATS.findIndex(c=>c[0]===catOf(a))-CATS.findIndex(c=>c[0]===catOf(b)))||((a.torder??500)-(b.torder??500))||(a.id-b.id)).forEach(t=>{
+      const nm=t.mix?'Ваши варианты (микс)':(t.topic||'Другое'),key=(cat==='all'&&!t.mix?catName(catOf(t))+' · ':'')+nm;
+      if(!gs.has(key))gs.set(key,{name:key,items:[]});gs.get(key).items.push(t)});
+    return [...gs.values()]};
+  const shown=h.tests.filter(vis);
+  const CHK=new Set(['Повторение курса 5–6 классов','Повторение и смешанные тесты','Итоговые варианты','Повышенный уровень (С)']);
+  const pathMode=/^[5-9]$/.test(cat);let tlist=[],nextIdx=-1;
+  if(pathMode){const mp=new Map();open.filter(t=>!CHK.has(t.topic)).forEach(t=>{const k=t.topic||'Другое';if(!mp.has(k))mp.set(k,[]);mp.get(k).push(t)});
+    tlist=[...mp].map(([name,ts])=>{ts.sort(ordT);return{name,ts,o:Math.min(...ts.map(t=>t.torder??500)),st:topicStat(ts,by)}}).sort((a,b)=>a.o-b.o);nextIdx=tlist.findIndex(x=>x.st.status!=='done')}
+  const doneN=tlist.filter(x=>x.st.status==='done').length;
+  const hasT=(c,n)=>h.tests.some(t=>t.category===c&&t.topic===n&&t.published&&!t.mix&&!t.rev);
+  const certHtml=cat==='cert'?`<section class="path"><h2>📚 Курс подготовки к сертификату <small>${CERT.length} тем</small></h2><p class="muted">Темы идут в порядке учебника IDC «Математика, I часть». Откройте тему: краткая теория с примерами, затем тренировка по тестам.</p><div class="topics">${CERT.map((c,i)=>`<a class="tcard" href="#cert/${i}"><span class="no">${i+1}</span><div class="grow"><b>${esc(c.t)}</b><div class="muted">${h.tests.filter(t=>t.category==='cert'&&t.topic===c.t&&t.published).length?'есть тесты':'теория'}</div></div></a>`).join('')}</div></section><h2 class="sec">Варианты экзамена</h2>`:'';
+  const pathHtml=pathMode&&tlist.length?`<section class="path"><h2>🧭 Путь обучения · ${esc(catName(cat))} <small>освоено тем: ${doneN} из ${tlist.length}</small></h2><p class="muted">Идите по темам сверху вниз: прочитайте теорию → решите тесты по порядку → после ошибок пройдите «Работу над ошибками». Тема считается освоенной, когда в двух тестах набрано 80% и больше.</p><div class="topics">${tlist.map((x,i)=>`<a class="tcard ${x.st.status}" href="#topic/${cat}/${encodeURIComponent(x.name)}"><span class="no">${x.st.status==='done'?'✓':i+1}</span><div class="grow"><b>${esc(x.name)}</b><div class="muted">тестов: ${x.ts.length} · решено: ${x.st.tried}${LESSONS[x.name]?' · есть теория':''}</div><div class="bar"><i class="${ST[x.st.status][1]}" style="width:${x.st.prog}%"></i></div></div>${i===nextIdx?'<em class="here">▶ начни здесь</em>':`<span class="badge ${ST[x.st.status][1]}">${ST[x.st.status][0]}</span>`}</a>`).join('')}</div></section>`:'';
+  const levelStat=avg===null?'—':cat==='all'?'—':lvl(cat,avg);
+  const TT=Object.fromEntries(h.tests.map(t=>[t.id,t]));
+  const asg=(h.assigned||[]).map(x=>({...x,t:TT[x.test_id],done:(by[x.test_id]||[]).some(a=>new Date(a.at)>=new Date(x.at))})).filter(x=>x.t);
+  const dueTxt=d=>{if(!d)return'';const dd=new Date(d+'T23:59:59'),left=Math.ceil((dd-Date.now())/864e5);return left<0?'<b class="late">срок прошёл</b>':'до '+new Date(d).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})+(left<=1?' · <b class="late">скоро!</b>':'')};
+  const asgHtml=asg.length?`<section class="card assign"><h2>📌 Задание от учителя</h2>${asg.map(x=>`<div class="arow ${x.done?'ok':''}"><div class="grow"><b>${esc(x.t.title.split(' — ')[0])}</b><div class="muted">${esc(x.t.title.split(' — ').slice(1).join(' — '))}${x.done||!x.due?'':' · '+dueTxt(x.due)}</div></div>${x.done?'<span class="badge good">выполнено</span>':`<button type="button" data-t="${x.test_id}">Решать</button>`}</div>`).join('')}</section>`:'';
+  let recHtml='';
+  if(session.role!=='teacher'){
+    const top={};open.forEach(t=>{const tp=t.topic||'Другое',a=by[t.id];(top[tp]??={s:0,n:0});if(a){top[tp].s+=Math.max(...a.map(pct));top[tp].n++}});
+    const avgT=tp=>top[tp].n?top[tp].s/top[tp].n:null;
+    const weak=solved.map(t=>({t,b:Math.max(...by[t.id].map(pct))})).filter(x=>x.b<70).sort((a,b)=>a.b-b.b).slice(0,2);
+    const fresh=open.filter(t=>!by[t.id]&&!asg.some(x=>x.test_id===t.id)).map(t=>({t,w:avgT(t.topic||'Другое')})).sort((a,b)=>(a.w??60)-(b.w??60)||(a.t.torder??500)-(b.t.torder??500)||a.t.id-b.t.id);
+    const cur=pathMode&&nextIdx>=0?tlist[nextIdx]:null,pn=cur&&cur.ts.find(t=>!by[t.id]),nxt=pn?{t:pn,w:cur.st.tried?65:null,path:cur.name}:fresh[0],items=[...weak.map(x=>({t:x.t,why:`пересдать — лучший результат ${x.b}%`})),...(nxt?[{t:nxt.t,why:nxt.path?`следующий шаг в теме «${nxt.path}»`:nxt.w!=null&&nxt.w<70?`слабая тема: «${nxt.t.topic||'Другое'}»`:`новый тест: «${nxt.t.topic||'Другое'}»`}]:[])];
+    if(items.length)recHtml=`<section class="card assign rec"><h2>🎯 Что решать дальше</h2>${items.map(x=>`<div class="arow"><div class="grow"><b>${esc(x.t.title.split(' — ')[0])}</b><div class="muted">${esc(x.t.title.split(' — ').slice(1).join(' — '))} · ${esc(x.why)}</div></div><button type="button" class="ghost" data-t="${x.t.id}">Открыть</button></div>`).join('')}</section>`}
+  app.innerHTML=`<section class="summary"><div><h1>Здравствуйте, ${esc(session.name)}!</h1>
+  <div class="stats"><div><b>${solved.length}<small> / ${open.length}</small></b><span>тестов решено</span></div><div><b>${avg===null?'—':avg+'%'}</b><span>средний лучший результат</span></div><div><b>${levelStat}</b><span>${cat==='cert'?'примерный уровень':'итог'}</span></div></div></div>
+  <div class="actions"><button type="button" id="rnd">🎲 Случайный тест<small>готовый вариант, сначала из нерешённых</small></button>${cat==='cert'?'<button type="button" id="mix">🧩 Новый вариант<small>45 заданий из разных тестов</small></button>':''}</div><p class="err" id="e"></p></section>
+  ${asgHtml}${recHtml}<p class="muted" style="margin:14px 0 4px">Выберите свой раздел:</p><div class="seg" id="cats">${chips.map(([k,n])=>`<button type="button" data-c="${k}" class="${k===cat?'on':''}">${n}</button>`).join('')}</div>
+  <div class="seg" id="seg" ${pathMode?'hidden':''}>${[['all','Все'],['new','Не решённые'],['done','Решённые']].map(([k,n])=>`<button type="button" data-f="${k}">${n}</button>`).join('')}</div>
+  ${certHtml}${pathHtml}${pathMode?'<h2 class="sec">Проверь себя и повтори</h2>':''}${groups(pathMode?shown.filter(t=>CHK.has(t.topic)||t.rev||t.mix):cat==='cert'?shown.filter(t=>!CERT.some(c=>c.t===t.topic)):shown).map(g=>`<section class="grp"><h2 class="topic">${esc(g.name)} <small>${g.items.length}</small></h2><div class="tests">${g.items.map(card).join('')}</div></section>`).join('')}<p class="muted center" id="none" hidden>${cat==='all'?(h.tests.length?'Здесь пока пусто.':'Тестов пока нет.'):cnt(cat)?'Здесь пока пусто.':'Тесты для этого раздела скоро появятся.'}</p>`;
+  const apply=()=>{let n=0;app.querySelectorAll('.test').forEach(c=>{c.hidden=show!=='all'&&c.dataset.s!==show;if(!c.hidden)n++});
+    app.querySelectorAll('[data-f]').forEach(b=>b.classList.toggle('on',b.dataset.f===show));app.querySelectorAll('.grp').forEach(g=>g.hidden=!g.querySelector('.test:not([hidden])'));document.getElementById('none').hidden=n>0};
+  app.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{show=b.dataset.f;apply()});apply();
+  app.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{cat=b.dataset.c;store.set('ms_cat_'+session.login,cat);draw(h)});
+  app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>location.hash='test/'+b.dataset.t);
+  app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>location.hash='result/'+b.dataset.a);
+  const mx=document.getElementById('mix');
+  if(mx)mx.onclick=async ()=>{
+    const started=h.tests.find(t=>t.mix&&!by[t.id]&&draftN(t));
+    if(started&&!await ask('<h3>Есть незаконченный вариант</h3><p>Если собрать новый, ответы в незаконченном пропадут.</p>','Собрать новый','Назад'))return;
+    mx.disabled=true;
+    try{const r=await auth('ms_mix');if(started)store.del(`ms_draft_${session.login}_${started.id}`);location.hash='test/'+r.id}
+    catch(e){mx.disabled=false;document.getElementById('e').textContent=e.message}};
+  document.getElementById('rnd').onclick=()=>{const fresh=open.filter(t=>!by[t.id]),pool=fresh.length?fresh:open;if(pool.length)location.hash='test/'+pool[Math.floor(Math.random()*pool.length)].id;else document.getElementById('e').textContent='В этом разделе пока нет тестов'};
+}
+
+// ---------- solving
+const img=q=>q.svg&&q.svg.startsWith('<svg')&&q.svg.length<20000?`<img class="fig" alt="Чертёж" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(q.svg)}">`:(q.img&&q.img.startsWith('data:image/png;base64,')?`<img class="fig" alt="Чертёж" src="${esc(q.img)}">`:'');
+const L='ABCDEF';
+function preview(raw){if(!raw.trim())return{html:'',ok:false,empty:true};try{const p=MSMath.parse(raw);return{html:tex(p.tex),ok:true,p}}catch(e){return{html:'<span class="err">Запись пока не читается — проверьте скобки и знаки</span>',ok:false}}}
+async function solve(id){
+  const t=await auth('ms_test',{p_test:+id}), key=`ms_draft_${session.login}_${id}`, ans=store.get(key)||{};
+  const akey=`ms_act_${session.login}_${id}`;let act=+(store.get(akey)||0),lastInt=Date.now();
+  const bump=()=>{lastInt=Date.now()};['keydown','pointerdown','scroll','touchstart','input'].forEach(ev=>window.addEventListener(ev,bump,{passive:true,capture:true}));
+  const tick=setInterval(()=>{if(!document.getElementById('send')){clearInterval(tick);return}if(!document.hidden&&Date.now()-lastInt<60000){act++;if(act%5===0)store.set(akey,act)}},1000);
+  let lastGroup=null;
+  app.innerHTML=`<div class="solvebar"><div class="line"><div class="grow"><b>${esc(t.title)}</b><div class="muted" id="count"></div></div>
+  <button type="button" class="ghost" id="toggle" aria-expanded="false">Задания ▾</button><button type="button" id="send2">Сдать</button></div>
+  <div class="bar"><i id="prog"></i></div><div class="nav" id="nav" hidden>${t.questions.map(q=>`<a data-go="${q.num}">${q.num}</a>`).join('')}</div></div>
+  <p class="muted">Ответы сохраняются на этом устройстве, пока вы не сдадите тест. Десятичные дроби пишите через запятую.</p>`+
+  t.questions.map(q=>{let head='';
+    if(q.kind==='match'&&q.group!==lastGroup){lastGroup=q.group;head=`<div class="card"><b>Соотнесите задания с ответами A–F</b><p>${esc(q.group)}</p>${img(q)}<div class="row">${q.options.map((o,i)=>`<span>${L[i]}) ${esc(o)}</span>`).join('')}</div></div>`}
+    let body='';
+    if(q.kind==='choice')body=q.options.map((o,i)=>`<label class="opt"><input type="radio" name="q${q.num}" value="${L[i]}" ${ans[q.num]===L[i]?'checked':''}><b>${L[i]})</b><span>${esc(o)}</span></label>`).join('');
+    else if(q.kind==='match')body=`<div class="row">${q.options.map((o,i)=>`<label class="opt"><input type="radio" name="q${q.num}" value="${L[i]}" ${ans[q.num]===L[i]?'checked':''}><b>${L[i]}</b> <span>${esc(o)}</span></label>`).join('')}</div>`;
+    else body=q.parts.map(p=>`<p><b>${p.id==='a'?'а':'б'})</b> ${esc(p.text)}</p><input class="ans" inputmode="none" autocomplete="off" spellcheck="false" data-u="${q.num}${p.id}" value="${esc(ans[q.num+p.id]||'')}" placeholder="Нажмите и наберите ответ"><div class="preview"></div>`).join('');
+    return head+`<div class="card" id="q${q.num}"><span class="num">${q.num}</span>${q.kind==='match'?esc(q.text):esc(q.text)}${q.kind==='match'?'':img(q)}${body}</div>`}).join('')+
+  `<div class="card finish"><p class="err" id="e"></p><button type="button" id="send" class="wide-btn">Сдать тест</button></div>`;
+  math(app);
+  const filled=n=>{const q=t.questions[n-1];return q.kind==='open'?q.parts.every(p=>(ans[n+p.id]||'').trim()):!!ans[n]};
+  const mark=()=>{let n=0;app.querySelectorAll('[data-go]').forEach(a=>{const f=filled(+a.dataset.go);a.classList.toggle('f',f);if(f)n++});
+    document.getElementById('count').textContent=`Отвечено: ${n} из ${t.questions.length}`;document.getElementById('prog').style.width=n/t.questions.length*100+'%'};
+  const nav=document.getElementById('nav'),tg=document.getElementById('toggle'),openNav=v=>{nav.hidden=!v;tg.setAttribute('aria-expanded',v);tg.textContent=v?'Задания ▴':'Задания ▾'};
+  tg.onclick=()=>openNav(nav.hidden);
+  app.querySelectorAll('[data-go]').forEach(a=>a.onclick=()=>{openNav(false);document.getElementById('q'+a.dataset.go).scrollIntoView({behavior:'smooth'})});
+  app.querySelectorAll('input[type=radio]').forEach(r=>r.onchange=()=>{ans[r.name.slice(1)]=r.value;store.set(key,ans);mark()});
+  app.querySelectorAll('input.ans').forEach(i=>{const out=i.nextElementSibling,upd=()=>{ans[i.dataset.u]=i.value;store.set(key,ans);out.innerHTML=preview(i.value).html;mark()};
+    i.oninput=upd;i.onfocus=()=>showPad(i);if(i.value)out.innerHTML=preview(i.value).html});
+  mark();
+  const submit=async ()=>{
+    const send={},unreadable=[];let empty=0;
+    for(const q of t.questions){if(q.kind!=='open'){if(ans[q.num])send[q.num]=ans[q.num];else empty++;continue}
+      for(const p of q.parts){const u=q.num+p.id,raw=(ans[u]||'').trim();if(!raw){empty++;continue}const r=preview(raw);
+        if(r.ok)send[u]={raw:raw.slice(0,200),s:r.p.s,v:r.p.v};else{unreadable.push(q.num+(p.id==='a'?'а':'б'));send[u]={raw:raw.slice(0,200)}}}}
+    const left=t.questions.filter(q=>!filled(q.num)).map(q=>q.num);
+    const ok=await ask(`<h3>Сдать тест?</h3>${left.length?`<p>Без полного ответа остались задания (нажмите на номер, чтобы вернуться):</p><div class="nav">${left.map(n=>`<a data-jump="${n}">${n}</a>`).join('')}</div>`:'<p>Вы ответили на все задания.</p>'}${unreadable.length?`<p class="err">Не читаются ответы: ${unreadable.join(', ')} — они будут засчитаны как неверные.</p>`:''}`,'Сдать');
+    if(!ok)return;
+    const btns=['send','send2'].map(i=>document.getElementById(i));btns.forEach(x=>x.disabled=true);
+    try{const r=await auth('ms_submit',{p_test:+id,p_answers:send,p_active:act});store.del(key);store.del(akey);clearInterval(tick);location.hash='result/'+r.id}
+    catch(e){btns.forEach(x=>x.disabled=false);document.getElementById('e').textContent=e.message;document.getElementById('e').scrollIntoView({behavior:'smooth',block:'center'})}};
+  document.getElementById('send').onclick=submit;document.getElementById('send2').onclick=submit;
+}
+
+// ---------- on-screen keyboard
+const KEYS=['7','8','9','/','√(','^','(',')','4','5','6','*','π','^2','[',']','1','2','3','-','∞',';','{','}','0',',','°','+','ln(','log(','tg(','arctg(','←','→','⌫','C','Готово'];
+let target=null;
+function showPad(i){
+  target=i;pad.hidden=false;document.body.classList.add('kb');
+  if(!pad.firstChild){pad.innerHTML=`<div class="keys">${KEYS.map(k=>`<button type="button" data-k="${k}"${k==='Готово'?' style="grid-column:span 4"':''}>${k==='*'?'×':k==='/'?'дробь /':k==='^'?'xⁿ':k==='^2'?'x²':k.length>1?k.replace(/\($/,''):k}</button>`).join('')}</div>`;
+    pad.onpointerdown=e=>{const b=e.target.closest('button');e.preventDefault();if(!b||!target)return;const k=b.dataset.k,i=target;let a=i.selectionStart,z=i.selectionEnd;
+      if(k==='Готово'){pad.hidden=true;document.body.classList.remove('kb');i.blur();return}
+      if(k==='←'||k==='→'){const p=Math.max(0,a+(k==='←'?-1:1));i.setSelectionRange(p,p);return}
+      if(k==='C')i.value='';else if(k==='⌫'){if(a===z)a=Math.max(0,a-1);i.setRangeText('',a,z,'end')}else i.setRangeText(k,a,z,'end');
+      i.dispatchEvent(new Event('input'))}}
+}
+
+// ---------- result of one attempt
+async function result(id){
+  const r=await auth('ms_attempt',{p_id:+id}),p=pct(r),d=Object.fromEntries(r.detail.map(x=>[x.u,x]));
+  let bestNote='';
+  if(session.role!=='teacher'){try{const h=await auth('ms_home'),prev=h.attempts.filter(a=>a.test_id===r.test_id&&a.id!==r.id).map(pct);
+    if(prev.length){const b=Math.max(...prev);bestNote=p>b?`<p class="ok-note"><b>Новый лучший результат!</b> Раньше было ${b}%.</p>`:`<p class="muted">Лучший результат сохранён: <b>${Math.max(b,p)}%</b>. Эта попытка: ${p}%.</p>`}
+    else bestNote='<p class="muted">Это твой первый результат по этому тесту — он сохранён как лучший. Пересдавай, чтобы улучшить.</p>'}catch(e){}}
+  const good=n=>r.detail.filter(x=>x.n===n).every(x=>x.ok);
+  const right=r.questions.filter(q=>good(q.num)).length,wrong=r.questions.length-right;
+  app.innerHTML=`<div class="card result"><h2>${esc(r.title)}</h2>${session.role==='teacher'?`<p class="muted">${esc(r.student.name)} · ${esc(r.student.class)}</p>`:''}
+  <div class="score"><div class="ring ${tone(p,r.category)}" style="--p:${p}"><div><b>${p}%</b><span>${r.score} из ${r.max}</span></div></div>
+  <div class="grow"><div class="muted">${isCert(r.category)?'Примерный уровень':'Итог'}</div><div class="big">${isCert(r.category)?certLevel(p):'Оценка '+gradeOf(p)}</div><div class="muted">Заданий без ошибок: <b>${right}</b> · с ошибками или без ответа: <b>${wrong}</b></div></div></div>
+  <div class="scale">${(isCert(r.category)?[['ниже C',0,46],['C',46,50],['C+',50,55],['B',55,60],['B+',60,65],['A',65,70],['A+',70,100]]:[['2',0,50],['3',50,70],['4',70,85],['5',85,100]]).map(([n,f,t])=>`<span class="${(isCert(r.category)?certLevel(p):gradeOf(p))===n?'on':''}" style="flex:${n==='ниже C'?3:n==='A+'?2:1}">${n}<small>${f?'от '+f+'%':''}</small></span>`).join('')}</div>
+  ${bestNote}<p class="muted">${isCert(r.category)?'Уровень приблизительный: на экзамене балл считается по модели Раша. ':'Оценка по проценту верных ответов: от 85% — «5», от 70% — «4», от 50% — «3». '}Попытка №${r.no}, ${date(r.at)}.${session.role==='teacher'?` Время: <b class="${isFast(r)?'fast':''}">${fmtT(tOf(r))}</b>${r.secs!=null&&r.active!=null?` (с момента открытия ${fmtT(r.secs)})`:''}${isFast(r)?' ⚡ слишком быстро':''}`:''}</p>
+  <div class="nav">${r.questions.map(q=>`<a data-go="${q.num}" class="${good(q.num)?'ok':'no'}">${q.num}</a>`).join('')}</div>
+  <div class="row" style="margin-top:14px">${session.role!=='teacher'&&wrong>0?`<button type="button" id="rev">🔁 Работа над ошибками<small>мини-тест из твоих ошибок</small></button>`:''}<button type="button" class="${session.role!=='teacher'&&wrong>0?'ghost':''}" id="again">Пересдать</button><button type="button" class="ghost" id="back">К тестам</button></div></div>
+  <div class="seg" id="seg"><button type="button" class="on" data-v="all">Все задания</button><button type="button" data-v="bad">Только ошибки (${wrong})</button></div>`+
+  r.questions.map(q=>{const key=r.answers[q.num];let body='';
+    if(q.kind==='open')body=q.parts.map(part=>{const x=d[q.num+part.id]||{},k=key[part.id];return `<p><b>${part.id==='a'?'а':'б'})</b> ${esc(part.text)}</p>
+      <div class="opt ${x.ok?'right':'wrong'}">Ваш ответ: <span class="ans">${esc(x.given||'—')}</span> ${x.ok?'✓':'✗'}</div>${x.ok?'':`<div class="opt right">Правильно: $${esc(k.show)}$</div>`}`}).join('');
+    else{const x=d[q.num]||{};body=(q.kind==='match'?`<p class="muted">${esc(q.group)}</p>`:'')+q.options.map((o,i)=>`<div class="opt ${L[i]===key.key?'right':L[i]===x.given?'wrong':''}"><b>${L[i]})</b><span>${esc(o)}</span>${L[i]===x.given?'<span class="muted">— выбрано</span>':''}</div>`).join('')+(x.given?'':'<p class="err">Нет ответа</p>')}
+    return `<div class="card q ${good(q.num)?'is-ok':'is-bad'}" id="q${q.num}"><span class="num">${q.num}</span><span class="mark">${good(q.num)?'✓':'✗'}</span> ${q.src?`<span class="muted">(из теста №${q.src})</span> `:''}${esc(q.text)}${img(q)}${body}${key&&key.expl?`<div class="expl"><b>Разбор.</b> ${esc(key.expl)}</div>`:''}</div>`}).join('');
+  math(app);
+  const only=v=>{app.querySelectorAll('.q.is-ok').forEach(c=>c.hidden=v==='bad');app.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===v))};
+  app.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>only(b.dataset.v));
+  app.querySelectorAll('[data-go]').forEach(a=>a.onclick=()=>{const c=document.getElementById('q'+a.dataset.go);if(c.hidden)only('all');c.scrollIntoView({behavior:'smooth'})});
+  const rv=document.getElementById('rev');
+  if(rv)rv.onclick=async()=>{rv.disabled=true;try{const x=await auth('ms_review',{p_attempt:+id});location.hash='test/'+x.id}catch(e){rv.disabled=false;alert(e.message)}};
+  document.getElementById('again').onclick=()=>location.hash='test/'+r.test_id;
+  document.getElementById('back').onclick=()=>location.hash='home';
+}
+
+// ---------- teacher
+
+async function studentPage(id){
+  const d=await auth('ms_dashboard'),st=d.students.find(x=>String(x.id)===String(id));
+  if(!st){app.innerHTML='<div class="card err">Ученик не найден</div>';return}
+  const T=Object.fromEntries(d.tests.map(t=>[t.id,t])),a=d.attempts.filter(x=>x.user===st.id),asc=a.slice().reverse();
+  const nq=x=>x.detail?x.detail.length:1,timed=a.filter(x=>tOf(x)!=null),sec=timed.reduce((m,x)=>m+tOf(x),0),qn=timed.reduce((m,x)=>m+nq(x),0);
+  const avg=a.length?Math.round(a.reduce((m,x)=>m+pct(x),0)/a.length*10)/10:null,fastN=a.filter(isFast).length;
+  const best={};a.forEach(x=>{best[x.test]=Math.max(best[x.test]??0,pct(x))});
+  const tp={};Object.entries(best).forEach(([t,b])=>{const k=(T[t]&&T[t].topic)||(T[t]&&T[t].mix?'Варианты и ошибки':'Другое'),o=tp[k]??={s:0,n:0};o.s+=b;o.n++});
+  const topics=Object.entries(tp).map(([k,o])=>({k,n:o.n,p:Math.round(o.s/o.n*10)/10})).sort((x,y)=>x.p-y.p);
+  const W=520,H=140,pts=asc.map((x,i)=>[asc.length>1?20+i*(W-40)/(asc.length-1):W/2,H-20-pct(x)*(H-40)/100]);
+  const chart=asc.length?`<svg viewBox="0 0 ${W} ${H}" class="spark"><line x1="20" x2="${W-20}" y1="${H-20-70*(H-40)/100}" y2="${H-20-70*(H-40)/100}" stroke="#cbd5cf" stroke-dasharray="4"/><polyline fill="none" stroke="#167a6c" stroke-width="2.5" points="${pts.map(q=>q.join(',')).join(' ')}"/>${pts.map((q,i)=>`<circle cx="${q[0]}" cy="${q[1]}" r="3.5" fill="${isFast(asc[i])?'#b45309':'#167a6c'}"/>`).join('')}</svg>`:'';
+  app.innerHTML=`<p><a href="#dash">← К панели учителя</a></p>
+  <div class="card"><h2 style="margin:0">${esc(st.name)}</h2><p class="muted">${esc(st.class)} · логин ${esc(st.login)}</p>
+   <div class="stats"><div><b>${a.length}</b><span>попыток</span></div><div><b>${new Set(a.map(x=>x.test)).size}</b><span>разных тестов</span></div><div><b>${avg===null?'—':avg+'%'}</b><span>средний результат</span></div><div><b>${qn?Math.round(sec/qn*10)/10+' с':'—'}</b><span>в среднем на задание</span></div><div><b class="${fastN?'fast':''}">${fastN}</b><span>слишком быстрых ⚡</span></div></div></div>
+  ${a.length?`<div class="card"><h3>Динамика результатов</h3>${chart}<p class="muted">Каждая точка — попытка, пунктир — 70%. Оранжевые — слишком быстрые.</p></div>
+  <div class="card table"><h3>По темам (лучший результат по каждому тесту)</h3><table><tr><th>Тема</th><th>Тестов</th><th>Средний %</th></tr>${topics.map(t=>`<tr><td>${esc(t.k)}</td><td>${t.n}</td><td><b class="${t.p<50?'fast':''}">${t.p}</b>${t.p<50?' — слабая тема':''}</td></tr>`).join('')}</table></div>
+  <div class="card table"><h3>Все попытки</h3><table><tr><th>Когда</th><th>Тест</th><th>№</th><th>Балл</th><th>%</th><th>Время</th><th></th></tr>${a.map(x=>`<tr><td>${date(x.at)}</td><td>${esc(T[x.test]?T[x.test].title:x.test)}</td><td>${x.no}</td><td>${x.score}/${x.max}</td><td>${pct(x)}</td><td><span class="${isFast(x)?'fast':''}">${fmtT(tOf(x))}${isFast(x)?' ⚡':''}</span></td><td><a href="#result/${x.id}">открыть</a></td></tr>`).join('')}</table></div>`:'<div class="card"><p class="muted">Этот ученик пока ничего не решал.</p></div>'}`;
+}
+function csv(name,rows){
+  const cell=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s)&&!/^-?\d+([.,]\d+)?$/.test(s))s="'"+s;return /[";\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  a.download=name;a.click();
+}
+let filter='';
+async function dash(){
+  const d=await auth('ms_dashboard'),U=Object.fromEntries(d.students.map(s=>[s.id,s])),T=Object.fromEntries(d.tests.map(t=>[t.id,t.title])),K=Object.fromEntries(d.tests.map(t=>[t.id,t.category])),S=Object.fromEntries(d.tests.map(t=>[t.id,t.src]));
+  const classes=[...new Set(d.students.map(s=>s.class))].sort(),students=d.students.filter(s=>!filter||s.class===filter);
+  const attempts=d.attempts.filter(a=>!filter||U[a.user].class===filter);
+  const fmt=fmtT;
+  const tm=a=>{const t=tOf(a);if(t==null)return'<span class="muted">—</span>';const fast=isFast(a);return`<span class="${fast?'fast':''}" title="Активная работа. С момента открытия: ${fmt(a.secs)}">${fmt(t)}${fast?' ⚡':''}</span>`};
+  const stat=s=>{const a=attempts.filter(x=>x.user===s.id);const avg=a.length?Math.round(a.reduce((m,x)=>m+pct(x),0)/a.length*10)/10:'';
+    return{n:a.length,tests:new Set(a.map(x=>x.test)).size,avg,best:a.length?Math.max(...a.map(pct)):'',last:a.length?date(a[0].at):''}};
+  const DAY=864e5,now=Date.now(),lastAt={};attempts.forEach(a=>{const t=new Date(a.at).getTime();if(!(lastAt[a.user]>=t))lastAt[a.user]=t});
+  const ago=t=>{if(t===undefined)return'ни разу';const h=Math.floor((now-t)/36e5);return h<48?h+' ч назад':Math.floor(h/24)+' дн назад'};
+  const idle=students.filter(s=>!(lastAt[s.id]>now-DAY)).sort((a,b)=>(lastAt[a.id]??-1)-(lastAt[b.id]??-1)||(a.class||'').localeCompare(b.class||'')||a.name.localeCompare(b.name));
+  const hard={};attempts.forEach(a=>a.detail.forEach(x=>{const src=S[a.test]?.[parseInt(x.u)]??a.test,k=src+'|'+x.u,h=hard[k]??={test:src,u:x.u,n:0,bad:0};h.n++;if(!x.ok)h.bad++}));
+  const worst=Object.values(hard).filter(h=>h.bad).sort((a,b)=>b.bad/b.n-a.bad/a.n||b.n-a.n).slice(0,20);
+  const series=new Set();{const g={};d.attempts.forEach(a=>(g[a.user+'|'+a.test]??=[]).push(new Date(a.at).getTime()));
+    d.attempts.forEach(a=>{const t=new Date(a.at).getTime();if(g[a.user+'|'+a.test].filter(x=>Math.abs(x-t)<=18e5).length>=3)series.add(a.id)})}
+  const why=a=>{const r=[];if(isFast(a))r.push(pct(a)>=60?'очень быстро и почти без ошибок':'очень быстро — похоже, нажимал наугад');if(series.has(a.id))r.push('3+ попытки подряд за 30 минут');return r};
+  const sus=attempts.filter(a=>now-new Date(a.at).getTime()<7*DAY&&why(a).length).slice(0,30);
+  const done=(as,st)=>d.attempts.some(a=>a.user===st.id&&a.test===as.test&&new Date(a.at)>=new Date(as.at));
+  const asgs=d.assignments||[],nonMix=d.tests.filter(t=>!t.mix);
+  app.innerHTML=`<div class="card row"><b class="grow">Учеников: ${students.length} · решений: ${attempts.length}</b>
+   <select id="cl" style="width:auto"><option value="">Все классы</option>${classes.map(c=>`<option ${c===filter?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  <div class="card table idle"><h3>${idle.length?'⚠ ':'✅ '}Ничего не решали за последние 24 часа: ${idle.length} из ${students.length}</h3>${idle.length?`<table><tr><th>Ученик</th><th>Класс</th><th>Последнее решение</th><th>Когда</th></tr>${idle.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.class)}</td><td>${lastAt[s.id]===undefined?'—':date(new Date(lastAt[s.id]).toISOString())}</td><td><b>${ago(lastAt[s.id])}</b></td></tr>`).join('')}</table>`:'<p class="muted">Все ученики сегодня что-то решали.</p>'}</div>
+  <div class="card table sus"><h3>${sus.length?'⚡ ':'✅ '}Подозрительные попытки за 7 дней: ${sus.length}</h3>${sus.length?`<table><tr><th>Когда</th><th>Ученик</th><th>Тест</th><th>%</th><th>Время</th><th>Почему</th><th></th></tr>${sus.map(a=>`<tr><td>${date(a.at)}</td><td><a href="#student/${a.user}">${esc(U[a.user].name)}</a> <span class="muted">${esc(U[a.user].class)}</span></td><td>${esc(T[a.test])}</td><td>${pct(a)}</td><td>${tm(a)}</td><td>${why(a).join('; ')}</td><td><a href="#result/${a.id}">открыть</a></td></tr>`).join('')}</table>`:'<p class="muted">Слишком быстрых попыток и серий подряд нет.</p>'}<p class="muted">Порог: меньше 4 секунд активной работы на задание.</p></div>
+  <div class="card asg"><h3>📌 Задать тест классу</h3>
+   <div class="row"><select id="as-c" style="width:auto">${CATS.map(([k,n])=>`<option value="${k}" ${k==='5'?'selected':''}>${n}</option>`).join('')}</select><select id="as-t" class="grow"></select><select id="as-k" style="width:auto">${classes.map(c=>`<option>${esc(c)}</option>`).join('')}</select><input type="date" id="as-d" style="width:auto"><button id="as-go">Задать</button></div>
+   <p class="muted">Ученик увидит задание на главной странице со сроком. Тест станет виден ученикам автоматически.</p>
+   ${asgs.length?`<table><tr><th>Тест</th><th>Класс</th><th>Срок</th><th>Сдали</th><th></th></tr>${asgs.map(a=>{const ss=d.students.filter(x=>x.class===a.class),n=ss.filter(x=>done(a,x)).length;return`<tr><td>${esc(T[a.test])}</td><td>${esc(a.class)}</td><td>${a.due?new Date(a.due).toLocaleDateString('ru-RU'):'—'}</td><td><b>${n} из ${ss.length}</b>${n<ss.length?`<div class="muted">не сдали: ${ss.filter(x=>!done(a,x)).map(x=>esc(x.name)).join(', ')}</div>`:''}</td><td><button class="ghost" data-un="${a.id}">Снять</button></td></tr>`}).join('')}</table>`:''}</div>
+  <div class="card table"><h3>Ученики</h3><table><tr><th>Имя</th><th>Класс</th><th>Логин</th><th>Разных тестов</th><th>Попыток</th><th>Средний %</th><th>Лучший %</th><th></th><th>Последний раз</th><th></th></tr>
+   ${students.map(s=>{const x=stat(s);return`<tr><td><a href="#student/${s.id}">${esc(s.name)}</a></td><td>${esc(s.class)}</td><td>${esc(s.login)}</td><td>${x.tests}</td><td>${x.n}</td><td>${x.avg}</td><td>${x.best}</td><td>${x.best===''?'':'—'}</td><td>${x.last}</td><td><button class="ghost" data-pw="${s.id}">Новый пароль</button> <button class="danger" data-del="${s.id}">Удалить</button></td></tr>`}).join('')}</table></div>
+  <div class="card table"><h3>Решения</h3><table><tr><th>Когда</th><th>Ученик</th><th>Класс</th><th>Тест</th><th>Попытка</th><th>Балл</th><th>%</th><th>Время</th><th>Уровень</th><th></th></tr>
+   ${attempts.slice(0,300).map(a=>`<tr><td>${date(a.at)}</td><td><a href="#student/${a.user}">${esc(U[a.user].name)}</a></td><td>${esc(U[a.user].class)}</td><td>${esc(T[a.test])}</td><td>${a.no}</td><td>${a.score}/${a.max}</td><td>${pct(a)}</td><td>${tm(a)}</td><td>${lvl(K[a.test],pct(a))}</td><td><a href="#result/${a.id}">открыть</a></td></tr>`).join('')}</table></div>
+  <div class="card table"><h3>Где чаще всего ошибаются</h3><table><tr><th>Тест</th><th>Задание</th><th>Ошибок</th></tr>${worst.map(h=>`<tr><td>${esc(T[h.test])}</td><td>${esc(h.u)}</td><td>${h.bad} из ${h.n}</td></tr>`).join('')}</table></div>
+  <div class="card mgr"><div class="mgr-h"><div><h3>Тесты и новые вопросы</h3><p class="muted" id="mcnt"></p></div>
+   <label class="upl"><input type="file" id="imp" accept=".json" multiple hidden>＋ Загрузить файл теста</label></div>
+   <p class="muted">Файл с тем же номером теста обновит его. Переключатель — виден ли тест ученикам; справа — раздел теста.</p><p id="msg" class="muted"></p>
+   <div class="mgr-bar"><div class="chips" id="chips">${[['all','Все']].concat(CATS).map(([k,n])=>`<button class="chip${k==='all'?' on':''}" data-k="${k}">${n}<small></small></button>`).join('')}</div>
+    <input id="q" type="search" placeholder="Найти тест…"></div>
+   <div class="mgr-bulk row"><span class="muted grow" id="vis"></span><button class="ghost" id="bon">Показать все найденные</button><button class="ghost" id="boff">Скрыть все найденные</button></div>
+   <div class="mgr-list" id="mlist">${d.tests.filter(t=>!t.mix).map(t=>`<div class="mrow" data-t="${t.id}" data-c="${t.category}" data-s="${esc(t.title.toLowerCase())}"><label class="sw"><input type="checkbox" data-pub="${t.id}" ${t.published?'checked':''}><i></i></label><span class="mt">${esc(t.title)}</span><select data-cat="${t.id}">${CATS.map(([k,n])=>`<option value="${k}" ${k===t.category?'selected':''}>${n}</option>`).join('')}</select></div>`).join('')}</div></div>
+  <div class="card dl"><div><h3>Скачать данные</h3><p class="muted">Файлы открываются в Excel</p></div><div class="dl-b"><button id="c1" class="ghost">Ученики</button><button id="c2" class="ghost">Все попытки</button><button id="c3" class="ghost">Все ответы по заданиям</button><button id="c4">📊 Отчёт за неделю</button></div></div>`;
+  const admin=(a,arg)=>auth('ms_admin',{p_action:a,p_arg:arg});
+  const act=async f=>{try{await f()}catch(e){alert(e.message)}};
+  {const ct=document.getElementById('as-c'),tt=document.getElementById('as-t');const fill=()=>{tt.innerHTML=nonMix.filter(t=>t.category===ct.value).map(t=>`<option value="${t.id}">${esc(t.title)}</option>`).join('')||'<option value="">нет тестов</option>'};ct.onchange=fill;fill();
+   document.getElementById('as-go').onclick=()=>act(async()=>{if(!tt.value)return alert('Выберите тест');await admin('assign',{test:+tt.value,class:document.getElementById('as-k').value,due:document.getElementById('as-d').value});dash()});
+   app.querySelectorAll('[data-un]').forEach(b=>b.onclick=()=>act(async()=>{await admin('unassign',{id:+b.dataset.un});dash()}))}
+  document.getElementById('c4').onclick=()=>{const wk=d.attempts.filter(a=>now-new Date(a.at).getTime()<7*DAY);
+    csv('otchet-nedelya.csv',[['Имя','Класс','Попыток за 7 дней','Разных тестов','Средний %','Активное время, мин','Сек на задание (в среднем)','Подозрительных','Последний раз'],...students.map(s=>{const a=wk.filter(x=>x.user===s.id),all=d.attempts.filter(x=>x.user===s.id),tt=a.filter(x=>tOf(x)!=null),sec=tt.reduce((m,x)=>m+tOf(x),0),q=tt.reduce((m,x)=>m+x.detail.length,0);
+      return[s.name,s.class,a.length,new Set(a.map(x=>x.test)).size,a.length?Math.round(a.reduce((m,x)=>m+pct(x),0)/a.length*10)/10:'',Math.round(sec/6)/10,q?Math.round(sec/q*10)/10:'',a.filter(x=>why(x).length).length,all.length?date(all[0].at):'нет']})])};
+  document.getElementById('cl').onchange=e=>{filter=e.target.value;dash()};
+  document.getElementById('c1').onclick=()=>csv('ucheniki.csv',[['Имя','Класс','Логин','Разных тестов','Попыток','Средний %','Лучший %','Последний раз'],...students.map(s=>{const x=stat(s);return[s.name,s.class,s.login,x.tests,x.n,x.avg,x.best,x.last]})]);
+  document.getElementById('c2').onclick=()=>csv('popytki.csv',[['Дата','Имя','Класс','Логин','Тест','Попытка','Балл','Максимум','%','Активное время, сек','С момента открытия, сек','Уровень'],...attempts.map(a=>[date(a.at),U[a.user].name,U[a.user].class,U[a.user].login,T[a.test],a.no,a.score,a.max,pct(a),a.active==null?'':a.active,a.secs==null?'':a.secs,lvl(K[a.test],pct(a))])]);
+  document.getElementById('c3').onclick=()=>csv('otvety.csv',[['Дата','Имя','Класс','Тест','Попытка','Задание','Ответ ученика','Верно'],...attempts.flatMap(a=>a.detail.map(x=>[date(a.at),U[a.user].name,U[a.user].class,T[a.test],a.no,x.u,x.given??'',x.ok?1:0]))]);
+  app.querySelectorAll('[data-pw]').forEach(b=>b.onclick=()=>act(async()=>{const p=prompt('Новый временный пароль для '+U[b.dataset.pw].name+' (не меньше 6 символов)');if(p){await admin('reset_password',{id:+b.dataset.pw,password:p});alert('Пароль изменён')}}));
+  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>act(async()=>{if(confirm(`Удалить ${U[b.dataset.del].name} и все результаты? Это нельзя отменить.`)){await admin('delete_student',{id:+b.dataset.del});dash()}}));
+  let mk='all';const rows=[...app.querySelectorAll('.mrow')];
+  const mview=()=>{const q=document.getElementById('q').value.trim().toLowerCase();let vis=0,on=0;
+    rows.forEach(r=>{const show=(mk==='all'||r.dataset.c===mk)&&(!q||r.dataset.s.includes(q));r.hidden=!show;if(show){vis++;if(r.querySelector('[data-pub]').checked)on++}});
+    document.getElementById('vis').textContent=`Найдено: ${vis}, видны ученикам: ${on}`;
+    const all=rows.length,pub=rows.filter(r=>r.querySelector('[data-pub]').checked).length;document.getElementById('mcnt').textContent=`Всего тестов: ${all} · видны ученикам: ${pub}`;
+    app.querySelectorAll('#chips .chip').forEach(b=>{const k=b.dataset.k;b.querySelector('small').textContent=' '+rows.filter(r=>k==='all'||r.dataset.c===k).length;b.classList.toggle('on',k===mk)})};
+  app.querySelectorAll('#chips .chip').forEach(b=>b.onclick=()=>{mk=b.dataset.k;mview()});
+  document.getElementById('q').oninput=mview;
+  app.querySelectorAll('[data-pub]').forEach(c=>c.onchange=()=>act(async()=>{try{await admin('publish',{id:+c.dataset.pub,published:c.checked})}catch(e){c.checked=!c.checked;throw e}mview()}));
+  app.querySelectorAll('[data-cat]').forEach(c=>c.onchange=()=>act(async()=>{await admin('set_category',{id:+c.dataset.cat,category:c.value});c.closest('.mrow').dataset.c=c.value;mview()}));
+  const bulk=v=>act(async()=>{const list=rows.filter(r=>!r.hidden&&r.querySelector('[data-pub]').checked!==v);if(!list.length)return;
+    if(!confirm((v?'Показать ученикам':'Скрыть от учеников')+` тестов: ${list.length}?`))return;
+    for(const r of list){const c=r.querySelector('[data-pub]');await admin('publish',{id:+c.dataset.pub,published:v});c.checked=v}mview()});
+  document.getElementById('bon').onclick=()=>bulk(true);document.getElementById('boff').onclick=()=>bulk(false);mview();
+  document.getElementById('imp').onchange=e=>act(async()=>{const m=document.getElementById('msg');let n=0;for(const f of e.target.files){m.textContent='Загружаю '+f.name+'…';await admin('import',JSON.parse(await f.text()));n++}await dash();document.getElementById('msg').textContent='Загружено файлов: '+n});
+}
+
+
+async function topicPage(cat,name){
+  const h=await auth('ms_home'),by={};h.attempts.forEach(a=>(by[a.test_id]??=[]).push(a));
+  const ts=h.tests.filter(t=>t.published&&!t.mix&&!t.rev&&t.category===cat&&t.topic===name).sort(ordT);
+  if(!ts.length){app.innerHTML='<div class="card">Тема не найдена. <a href="#home">На главную</a></div>';return}
+  const st=topicStat(ts,by),L=(LESSONS[name]||{}),body=L[cat]||L['*'],nextI=st.bs.findIndex(b=>b===null||b<80);
+  const all=h.tests.filter(t=>t.published&&!t.mix&&!t.rev&&t.category===cat&&!['Повторение курса 5–6 классов','Повторение и смешанные тесты','Итоговые варианты','Повышенный уровень (С)'].includes(t.topic));
+  const order=[...new Set(all.map(t=>t.topic))].sort((a,b)=>Math.min(...all.filter(t=>t.topic===a).map(t=>t.torder??500))-Math.min(...all.filter(t=>t.topic===b).map(t=>t.torder??500)));
+  const ix=order.indexOf(name),prev=order[ix-1],next=order[ix+1];
+  app.innerHTML=`<p><a href="#home" id="bk">← Путь обучения</a></p>
+  <section class="card topic-head"><div class="grow"><div class="muted">${esc(catName(cat))} · тема ${ix+1} из ${order.length}</div><h1 style="margin:4px 0 10px">${esc(name)}</h1>
+   <div class="bar"><i class="${ST[st.status][1]}" style="width:${st.prog}%"></i></div><p class="muted" style="margin:8px 0 0">${st.status==='done'?'🎉 Тема освоена! Можно переходить дальше.':`Освоить тему: набрать 80% и больше в ${st.need===1?'тесте':'двух тестах'}. Уже набрано: ${st.passed} из ${st.need}.`}</p></div><span class="badge ${ST[st.status][1]}">${ST[st.status][0]}</span></section>
+  ${body?`<details class="card lesson" ${st.tried?'':'open'}><summary>📘 Теория и примеры <small>${st.tried?'открыть':'прочитайте перед первым тестом'}</small></summary><div class="lbody">${mdl(body)}</div></details>`:''}
+  <section class="card"><h2 style="margin-top:0">Тесты по порядку</h2><p class="muted">Идите сверху вниз: сначала тренировка, потом задания посложнее. Ошиблись — откройте «Разбор ошибок» и пройдите мини-тест «Работа над ошибками».</p>
+  ${ts.map((t,i)=>{const a=by[t.id]||[],b=st.bs[i],[nm,...rest]=t.title.split(' — ');return`<div class="arow step ${b!==null&&b>=80?'ok':''}"><span class="no">${b!==null&&b>=80?'✓':i+1}</span><div class="grow"><b>${esc(nm)}</b> <span class="lv l${t.level||2}">${LV[t.level||2]}</span><div class="muted">${esc(rest.join(' — '))} · ${t.questions} заданий${a.length?` · лучший результат <b>${b}%</b> · попыток: ${a.length}`:''}</div></div>${i===nextI?'<em class="here">▶ следующий шаг</em>':''}<button type="button" class="${a.length?'ghost':''}" data-t="${t.id}">${a.length?'Пересдать':'Решать'}</button>${a.length?`<button type="button" class="link" data-a="${a[0].id}">Разбор ошибок</button>`:''}</div>`}).join('')}</section>
+  <div class="row" style="justify-content:space-between;margin:14px 0">${prev?`<a href="#topic/${cat}/${encodeURIComponent(prev)}">← ${esc(prev)}</a>`:'<span></span>'}${next?`<a href="#topic/${cat}/${encodeURIComponent(next)}">${esc(next)} →</a>`:''}</div>`;
+  math(app);
+  app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>location.hash='test/'+b.dataset.t);
+  app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>location.hash='result/'+b.dataset.a);
+}
+
+async function certPage(i){
+  const c=CERT[i];if(!c){location.hash='home';return}
+  const h=await auth('ms_home');
+  const by={};h.attempts.forEach(x=>(by[x.test_id]??=[]).push(x));const own=h.tests.filter(t=>t.category==='cert'&&t.topic===c.t&&t.published&&!t.mix&&!t.rev).sort(ordT),st=own.length?topicStat(own,by):null;
+  const pr=c.p.filter(([k,n])=>h.tests.some(t=>t.category===k&&t.topic===n&&t.published&&!t.mix&&!t.rev));
+  app.innerHTML=`<p><a href="#home">← Курс подготовки</a></p>
+  <section class="card"><div class="muted">Тема ${+i+1} из ${CERT.length}</div><h1 style="margin:4px 0 0">${esc(c.t)}</h1></section>
+  <section class="card"><div class="lbody">${mdl(c.b)}</div></section>
+  ${own.length?`<section class="card"><h2 style="margin-top:0">Тесты по теме <span class="badge ${ST[st.status][1]}" style="vertical-align:middle">${ST[st.status][0]}</span></h2><p class="muted">Решите тесты по порядку. Тема освоена, когда в ${st.need===1?'тесте':'двух тестах'} набрано 80% и больше.</p>${own.map((t,k)=>{const a=by[t.id]||[],b=st.bs[k];return`<div class="arow step ${b!==null&&b>=80?'ok':''}"><span class="no">${b!==null&&b>=80?'✓':k+1}</span><div class="grow"><b>${esc(t.title.split(' — ')[0])}</b><div class="muted">${t.questions} заданий${a.length?` · лучший результат <b>${b}%</b> · попыток: ${a.length}`:''}</div></div><button type="button" class="${a.length?'ghost':''}" data-t="${t.id}">${a.length?'Пересдать':'Решать'}</button>${a.length?`<button type="button" class="link" data-a="${a[0].id}">Разбор ошибок</button>`:''}</div>`}).join('')}</section>`:''}
+  ${pr.length?`<section class="card"><h2 style="margin-top:0">Тренировка по теме</h2><div class="topics">${pr.map(([k,n])=>`<a class="tcard" href="#topic/${k}/${encodeURIComponent(n)}"><span class="no">▶</span><div class="grow"><b>${esc(n)}</b><div class="muted">${esc(catName(k))} · тесты и теория</div></div></a>`).join('')}</div></section>`:''}
+  <div class="row" style="justify-content:space-between;margin:14px 0">${i>0?`<a href="#cert/${i-1}">← ${esc(CERT[i-1].t)}</a>`:'<span></span>'}${CERT[+i+1]?`<a href="#cert/${+i+1}">${esc(CERT[+i+1].t)} →</a>`:''}</div>`;
+  math(app);
+  app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>location.hash='test/'+b.dataset.t);
+  app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>location.hash='result/'+b.dataset.a);
+}
+async function route(){
+  pad.hidden=true;document.body.classList.remove('kb');closeModal();header();
+  const [page,arg,arg2]=location.hash.slice(1).split('/');
+  app.classList.toggle('wide',page==='dash'||page==='student');
+  if(!session)return authView(page==='register');
+  try{
+    if(page==='cert')await certPage(arg);else if(page==='topic')await topicPage(arg,decodeURIComponent(arg2||''));else if(page==='test')await solve(arg);else if(page==='result')await result(arg);
+    else if(page==='student'&&session.role==='teacher')await studentPage(arg);else if(page==='dash'&&session.role==='teacher')await dash();else await home();
+    window.scrollTo(0,0);
+  }catch(e){app.innerHTML=`<div class="card err">${esc(e.message)}</div>`}
+}
+window.onhashchange=route;route();
+})();
