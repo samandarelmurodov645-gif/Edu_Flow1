@@ -161,7 +161,15 @@ async function solve(id){
   const t=await auth('ms_test',{p_test:+id}), key=`ms_draft_${session.login}_${id}`, ans=store.get(key)||{};
   const akey=`ms_act_${session.login}_${id}`;let act=+(store.get(akey)||0),lastInt=Date.now();
   const bump=()=>{lastInt=Date.now()};['keydown','pointerdown','scroll','touchstart','input'].forEach(ev=>window.addEventListener(ev,bump,{passive:true,capture:true}));
-  const tick=setInterval(()=>{if(!document.getElementById('send')){clearInterval(tick);return}if(!document.hidden&&Date.now()-lastInt<60000){act++;if(act%5===0)store.set(akey,act)}},1000);
+  const tick=setInterval(()=>{if(!document.getElementById('send')){clearInterval(tick);offAway();return}if(!document.hidden&&Date.now()-lastInt<60000){act++;if(act%5===0)store.set(akey,act)}},1000);
+  // Защита: учёт выходов из вкладки, запрет копирования, водяной знак
+  const wkey=`ms_away_${session.login}_${id}`,aw=store.get(wkey)||{n:0,s:0};let awayAt=null;
+  const goAway=()=>{if(awayAt===null)awayAt=Date.now()};
+  const goBack=()=>{if(awayAt!==null){const d=Math.round((Date.now()-awayAt)/1000);awayAt=null;if(d>=2){aw.n++;aw.s+=d;store.set(wkey,aw)}}};
+  const onVis=()=>document.hidden?goAway():goBack();
+  document.addEventListener('visibilitychange',onVis);window.addEventListener('blur',goAway);window.addEventListener('focus',goBack);
+  const offAway=()=>{document.removeEventListener('visibilitychange',onVis);window.removeEventListener('blur',goAway);window.removeEventListener('focus',goBack)};
+  secure(true);
   let lastGroup=null;
   app.innerHTML=`<div class="solvebar"><div class="line"><div class="grow"><b>${esc(t.title)}</b><div class="muted" id="count"></div></div>
   <button type="button" class="ghost" id="toggle" aria-expanded="false">Задания ▾</button><button type="button" id="send2">Сдать</button></div>
@@ -184,7 +192,7 @@ async function solve(id){
   app.querySelectorAll('[data-go]').forEach(a=>a.onclick=()=>{openNav(false);document.getElementById('q'+a.dataset.go).scrollIntoView({behavior:'smooth'})});
   app.querySelectorAll('input[type=radio]').forEach(r=>r.onchange=()=>{ans[r.name.slice(1)]=r.value;store.set(key,ans);mark()});
   app.querySelectorAll('input.ans').forEach(i=>{const out=i.nextElementSibling,upd=()=>{ans[i.dataset.u]=i.value;store.set(key,ans);out.innerHTML=preview(i.value).html;mark()};
-    i.oninput=upd;i.onfocus=()=>showPad(i);if(i.value)out.innerHTML=preview(i.value).html});
+    i.oninput=upd;i.onpaste=e=>e.preventDefault();i.ondrop=e=>e.preventDefault();i.onfocus=()=>showPad(i);if(i.value)out.innerHTML=preview(i.value).html});
   mark();
   const submit=async ()=>{
     const send={},unreadable=[];let empty=0;
@@ -195,7 +203,7 @@ async function solve(id){
     const ok=await ask(`<h3>Сдать тест?</h3>${left.length?`<p>Без полного ответа остались задания (нажмите на номер, чтобы вернуться):</p><div class="nav">${left.map(n=>`<a data-jump="${n}">${n}</a>`).join('')}</div>`:'<p>Вы ответили на все задания.</p>'}${unreadable.length?`<p class="err">Не читаются ответы: ${unreadable.join(', ')} — они будут засчитаны как неверные.</p>`:''}`,'Сдать');
     if(!ok)return;
     const btns=['send','send2'].map(i=>document.getElementById(i));btns.forEach(x=>x.disabled=true);
-    try{const r=await auth('ms_submit',{p_test:+id,p_answers:send,p_active:act});store.del(key);store.del(akey);clearInterval(tick);location.hash='result/'+r.id}
+    try{goBack();const r=await auth('ms_submit',{p_test:+id,p_answers:send,p_active:act,p_away:aw.n,p_awaysecs:aw.s});store.del(key);store.del(akey);store.del(wkey);offAway();clearInterval(tick);location.hash='result/'+r.id}
     catch(e){btns.forEach(x=>x.disabled=false);document.getElementById('e').textContent=e.message;document.getElementById('e').scrollIntoView({behavior:'smooth',block:'center'})}};
   document.getElementById('send').onclick=submit;document.getElementById('send2').onclick=submit;
 }
@@ -214,7 +222,7 @@ function showPad(i){
 }
 
 // ---------- result of one attempt
-async function result(id){
+async function result(id){secure(true);
   const r=await auth('ms_attempt',{p_id:+id}),p=pct(r),d=Object.fromEntries(r.detail.map(x=>[x.u,x]));
   let bestNote='';
   if(session.role!=='teacher'){try{const h=await auth('ms_home'),prev=h.attempts.filter(a=>a.test_id===r.test_id&&a.id!==r.id).map(pct);
@@ -276,7 +284,7 @@ async function dash(){
   const classes=[...new Set(d.students.map(s=>s.class))].sort(),students=d.students.filter(s=>!filter||s.class===filter);
   const attempts=d.attempts.filter(a=>!filter||U[a.user].class===filter);
   const fmt=fmtT;
-  const tm=a=>{const t=tOf(a);if(t==null)return'<span class="muted">—</span>';const fast=isFast(a);return`<span class="${fast?'fast':''}" title="Активная работа. С момента открытия: ${fmt(a.secs)}">${fmt(t)}${fast?' ⚡':''}</span>`};
+  const tm=a=>{const t=tOf(a);if(t==null)return'<span class="muted">—</span>';const fast=isFast(a);const aw=a.away>0?` <span class="${a.away>=3?'fast':'muted'}" title="Выходов из вкладки: ${a.away}, всего ${fmt(a.awaysecs||0)}">↗${a.away}</span>`:'';return`<span class="${fast?'fast':''}" title="Активная работа. С момента открытия: ${fmt(a.secs)}">${fmt(t)}${fast?' ⚡':''}</span>${aw}`};
   const stat=s=>{const a=attempts.filter(x=>x.user===s.id);const avg=a.length?Math.round(a.reduce((m,x)=>m+pct(x),0)/a.length*10)/10:'';
     return{n:a.length,tests:new Set(a.map(x=>x.test)).size,avg,best:a.length?Math.max(...a.map(pct)):'',last:a.length?date(a[0].at):''}};
   const DAY=864e5,now=Date.now(),lastAt={};attempts.forEach(a=>{const t=new Date(a.at).getTime();if(!(lastAt[a.user]>=t))lastAt[a.user]=t});
@@ -378,8 +386,22 @@ async function certPage(i){
   app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>location.hash='test/'+b.dataset.t);
   app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>location.hash='result/'+b.dataset.a);
 }
+function secure(on){
+  document.body.classList.toggle('secure',!!on);
+  let w=document.getElementById('wm');
+  if(!on){if(w)w.remove();return}
+  const who=((session&&(session.name||session.login))||'')+' · '+((session&&session.login)||'');
+  const svg=`<svg xmlns='http://www.w3.org/2000/svg' width='360' height='220'><text x='20' y='120' transform='rotate(-24 180 110)' font-family='sans-serif' font-size='17' fill='rgba(20,60,50,0.11)'>${who.replace(/[<>&']/g,'')}</text></svg>`;
+  if(!w){w=document.createElement('div');w.id='wm';document.body.appendChild(w)}
+  w.style.cssText=`position:fixed;inset:0;z-index:40;pointer-events:none;background:url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`;
+}
+const blockEv=e=>{if(!document.body.classList.contains('secure'))return;if(e.target&&e.target.closest&&e.target.closest('input,textarea'))return;e.preventDefault()};
+['copy','cut','contextmenu','dragstart','selectstart'].forEach(ev=>document.addEventListener(ev,blockEv));
+document.addEventListener('keydown',e=>{if(!document.body.classList.contains('secure'))return;const k=(e.key||'').toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&['p','s','u','a','c'].includes(k)&&!(e.target.closest&&e.target.closest('input')&&k!=='p'&&k!=='s'&&k!=='u'))e.preventDefault();
+  if(k==='printscreen'){try{navigator.clipboard.writeText('')}catch(_){}}});
 async function route(){
-  pad.hidden=true;document.body.classList.remove('kb');closeModal();header();
+  secure(false);pad.hidden=true;document.body.classList.remove('kb');closeModal();header();
   const [page,arg,arg2]=location.hash.slice(1).split('/');
   app.classList.toggle('wide',page==='dash'||page==='student');
   if(!session)return authView(page==='register');
