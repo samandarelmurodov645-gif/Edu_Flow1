@@ -46,7 +46,7 @@ async function rpc(fn,args={}){
   return data;
 }
 const auth=(fn,a={})=>rpc(fn,{p_token:session.token,...a});
-function logout(){store.del('ms_session');session=null;location.hash='';route()}
+function logout(){store.del('ms_session');store.del('ms_last');session=null;location.hash='';route()}
 function header(){
   const page=location.hash.slice(1).split('/')[0]||'home';
   const tab=(h,t,on)=>`<a href="#${h}" class="${on?'on':''}">${t}</a>`;
@@ -387,7 +387,17 @@ async function route(){
     if(page==='cert')await certPage(arg);else if(page==='topic')await topicPage(arg,decodeURIComponent(arg2||''));else if(page==='test')await solve(arg);else if(page==='result')await result(arg);
     else if(page==='student'&&session.role==='teacher')await studentPage(arg);else if(page==='dash'&&session.role==='teacher')await dash();else await home();
     window.scrollTo(0,0);
+    if(restoreY!=null){const y=restoreY;restoreY=null;setTimeout(()=>window.scrollTo(0,y),60)}
+    saveLast();
   }catch(e){app.innerHTML=`<div class="card err">${esc(e.message)}</div>`}
 }
+// Запоминаем, где ученик остановился: при повторном входе по ссылке открываем ту же страницу и место
+let restoreY=null;
+function saveLast(){if(!session||!location.hash||location.hash==='#register')return;store.set('ms_last',{h:location.hash,y:Math.round(window.scrollY),u:session.user||session.login||session.id||1})}
+let st=0;window.addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(saveLast,300)},{passive:true});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveLast()});
+window.addEventListener('pagehide',saveLast);
+if(session){const l=store.get('ms_last');
+  if(l&&l.h){if(!location.hash||location.hash==='#'){restoreY=l.y||0;history.replaceState(null,'',l.h)}else if(location.hash===l.h)restoreY=l.y||0}}
 window.onhashchange=route;route();
 })();
