@@ -168,3 +168,5 @@ footer{color:var(--mut)}
 @media(max-width:520px){.summary h1{font-size:23px}.summary::before{font-size:36px}.stats b{font-size:26px}}
 
 .pchart{width:100%;height:auto;max-width:680px}.pchart .ax{font-size:11px;fill:#7a809c}.prog h2{margin:0 0 4px}
+
+.diag h4{margin:16px 0 6px}.diag .hit{padding-left:20px;line-height:1.7}.diag .mid{color:#b45309}
