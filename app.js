@@ -184,7 +184,7 @@ async function solve(id){
     let body='';
     if(q.kind==='choice')body=q.options.map((o,i)=>`<label class="opt"><input type="radio" name="q${q.num}" value="${L[i]}" ${ans[q.num]===L[i]?'checked':''}><b>${L[i]})</b><span>${esc(o)}</span></label>`).join('');
     else if(q.kind==='match')body=`<div class="row">${q.options.map((o,i)=>`<label class="opt"><input type="radio" name="q${q.num}" value="${L[i]}" ${ans[q.num]===L[i]?'checked':''}><b>${L[i]}</b> <span>${esc(o)}</span></label>`).join('')}</div>`;
-    else body=q.parts.map(p=>`<p><b>${p.id==='a'?'а':'б'})</b> ${esc(p.text)}</p><input class="ans" inputmode="none" autocomplete="off" spellcheck="false" data-u="${q.num}${p.id}" value="${esc(ans[q.num+p.id]||'')}" placeholder="Нажмите и наберите ответ"><div class="preview"></div>`).join('');
+    else body=q.parts.map(p=>`${q.parts.length>1?`<p><b>${p.id==='a'?'а':'б'})</b> ${esc(p.text)}</p>`:'<p class="muted hint">Введите ответ числом. Дробь — через /, например 3/4.</p>'}<input class="ans" inputmode="none" autocomplete="off" spellcheck="false" data-u="${q.num}${p.id}" value="${esc(ans[q.num+p.id]||'')}" placeholder="Нажмите и наберите ответ"><div class="preview"></div>`).join('');
     return head+`<div class="card" id="q${q.num}"><span class="num">${q.num}</span>${q.kind==='match'?esc(q.text):esc(q.text)}${q.kind==='match'?'':img(q)}${body}</div>`}).join('')+
   `<div class="card finish"><p class="err" id="e"></p><button type="button" id="send" class="wide-btn">Сдать тест</button></div>`;
   math(app);
@@ -244,7 +244,7 @@ async function result(id){secure(true);
   <div class="row" style="margin-top:14px">${session.role!=='teacher'&&wrong>0?`<button type="button" id="rev">🔁 Работа над ошибками<small>мини-тест из твоих ошибок</small></button>`:''}<button type="button" class="${session.role!=='teacher'&&wrong>0?'ghost':''}" id="again">Пересдать</button><button type="button" class="ghost" id="back">К тестам</button></div></div>
   <div class="seg" id="seg"><button type="button" class="on" data-v="all">Все задания</button><button type="button" data-v="bad">Только ошибки (${wrong})</button></div>`+
   r.questions.map(q=>{const key=r.answers[q.num];let body='';
-    if(q.kind==='open')body=q.parts.map(part=>{const x=d[q.num+part.id]||{},k=key[part.id];return `<p><b>${part.id==='a'?'а':'б'})</b> ${esc(part.text)}</p>
+    if(q.kind==='open')body=q.parts.map(part=>{const x=d[q.num+part.id]||{},k=key[part.id];return `${q.parts.length>1?`<p><b>${part.id==='a'?'а':'б'})</b> ${esc(part.text)}</p>`:''}
       <div class="opt ${x.ok?'right':'wrong'}">Ваш ответ: <span class="ans">${esc(x.given||'—')}</span> ${x.ok?'✓':'✗'}</div>${x.ok?'':`<div class="opt right">Правильно: $${esc(k.show)}$</div>`}`}).join('');
     else{const x=d[q.num]||{};body=(q.kind==='match'?`<p class="muted">${esc(q.group)}</p>`:'')+q.options.map((o,i)=>`<div class="opt ${L[i]===key.key?'right':L[i]===x.given?'wrong':''}"><b>${L[i]})</b><span>${esc(o)}</span>${L[i]===x.given?'<span class="muted">— выбрано</span>':''}</div>`).join('')+(x.given?'':'<p class="err">Нет ответа</p>')}
     return `<div class="card q ${good(q.num)?'is-ok':'is-bad'}" id="q${q.num}"><span class="num">${q.num}</span><span class="mark">${good(q.num)?'✓':'✗'}</span> ${q.src?`<span class="muted">(из теста №${q.src})</span> `:''}${esc(q.text)}${img(q)}${body}${key&&key.expl?`<div class="expl"><b>Разбор.</b> ${esc(key.expl)}</div>`:''}</div>`}).join('');
