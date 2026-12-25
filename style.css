@@ -166,3 +166,5 @@ footer{color:var(--mut)}
 @keyframes fall{0%{opacity:1;transform:translateY(0) rotate(0)}100%{opacity:0;transform:translateY(420px) rotate(540deg)}}
 @media(prefers-reduced-motion:reduce){.confetti,.here{animation:none}.confetti{display:none}.cheerbar span{animation:none}}
 @media(max-width:520px){.summary h1{font-size:23px}.summary::before{font-size:36px}.stats b{font-size:26px}}
+
+.pchart{width:100%;height:auto;max-width:680px}.pchart .ax{font-size:11px;fill:#7a809c}.prog h2{margin:0 0 4px}
