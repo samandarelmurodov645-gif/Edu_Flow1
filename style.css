@@ -109,3 +109,5 @@ th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;white
 .secure{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .secure input,.secure textarea{-webkit-user-select:text;user-select:text}
 @media print{body.secure>*{display:none!important}body.secure::before{content:"Печать недоступна";display:block;padding:40px;font:20px sans-serif}}
+
+.asg-f{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px 14px;margin:12px 0 6px;align-items:end}.asg-f label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#5b6b66;font-weight:600}.asg-f label.wide{grid-column:1/-1}.asg-f select,.asg-f input{width:100%}.asg-f button{grid-column:1/-1;justify-self:start;padding:10px 28px}.asg{margin-top:22px}@media(max-width:640px){.asg-f{grid-template-columns:1fr}}
