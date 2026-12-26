@@ -456,9 +456,9 @@ async function msgsPage(){
   const [d,list]=await Promise.all([auth('ms_dashboard'),auth('ms_msg_list')]);
   const classes=[...new Set(d.students.map(s=>s.class))].sort();
   const mdate=x=>new Date(x).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
-  const who=m=>m.user?`ученику ${esc(m.uname||'')}`:m.class?`классу ${esc(m.class)}`:'всем ученикам';
+  const who=m=>m.user?`ученику ${esc(m.uname||'')}`:m.class?`всему: ${esc(m.class)}`:'всем ученикам';
   app.innerHTML=`<div class="card"><h2 style="margin-top:0">💬 Написать ученикам</h2>
-  <form id="mf" class="asg-f"><label>Кому<select id="mto"><option value="">Всем ученикам</option>${classes.map(c=>`<option value="c:${esc(c)}">Класс ${esc(c)}</option>`).join('')}<optgroup label="Одному ученику">${d.students.map(s=>`<option value="u:${s.id}">${esc(s.name)} · ${esc(s.class)}</option>`).join('')}</optgroup></select></label>
+  <form id="mf" class="asg-f"><label>Кому<select id="mto"><option value="">Всем ученикам</option>${classes.map(c=>`<option value="c:${esc(c)}">Весь ${esc(c)}</option>`).join('')}<optgroup label="Одному ученику">${d.students.slice().sort((x,y)=>x.name.localeCompare(y.name,'ru')).map(s=>`<option value="u:${s.id}">${esc(s.name)} · ${esc(s.class)} · логин: ${esc(s.login)}</option>`).join('')}</optgroup></select></label>
   <label style="grid-column:1/-1">Сообщение<textarea id="mb" rows="4" maxlength="2000" placeholder="Например: завтра контрольная по дробям, повторите тесты 5.У3 и 5.У4"></textarea></label>
   <label class="chk"><input type="checkbox" id="mp"> 📌 Закрепить сверху</label>
   <button type="submit" id="ms">Отправить</button></form><p class="err" id="me"></p>
