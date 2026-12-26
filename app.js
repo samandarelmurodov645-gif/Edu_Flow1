@@ -62,7 +62,7 @@ function logout(){store.del('ms_session');store.del('ms_last');session=null;loca
 function header(){
   const page=location.hash.slice(1).split('/')[0]||'home';
   const tab=(h,t,on)=>`<a href="#${h}" class="${on?'on':''}">${t}</a>`;
-  top_.innerHTML=`<a class="brand" href="#home"><i>∑</i><span>Математика<small>тесты и подготовка</small></span></a>`+(session?`<nav>${tab('home','Тесты',page!=='dash')}${session.role==='teacher'?tab('dash','Дашборд',page==='dash'):''}</nav>
+  top_.innerHTML=`<a class="brand" href="#home"><i>∑</i><span>Математика<small>тесты и подготовка</small></span></a>`+(session?`<nav>${tab('home','Тесты',page!=='dash'&&page!=='msgs')}${session.role==='teacher'?tab('dash','Дашборд',page==='dash')+tab('msgs','Сообщения',page==='msgs'):''}</nav>
   <span class="who">${esc(session.name)}<small>${esc(session.class)}</small></span><button type="button" id="out">Выйти</button>`:'');
   const o=document.getElementById('out');if(o)o.onclick=async()=>{try{await auth('ms_logout')}catch(e){}logout()};
 }
@@ -106,9 +106,12 @@ const chartSvg=(pts,{h=170,max=100}={})=>{const W=560,L=34,R=14,T=12,B=26,n=pts.
   +pts.map((p,i)=>`<circle cx="${X(i)}" cy="${Y(p.y)}" r="4.5" fill="${p.y>=70?'#22a06b':p.y>=50?'#5b4bdb':'#e0693c'}" stroke="#fff" stroke-width="1.5"><title>${esc(p.tip)}</title></circle>`).join('')
   +pts.map((p,i)=>i%step===0||i===n-1?`<text x="${X(i)}" y="${h-8}" text-anchor="middle" class="ax">${esc(p.x)}</text>`:'').join('')+'</svg>'};
 const dm=s=>new Date(s).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'});
+let msgs=[];
 async function home(){
   const h=await auth('ms_home');
+  msgs=[];if(session.role!=='teacher'){try{msgs=await auth('ms_msg_list')}catch(e){}}
   draw(h);
+  if(msgs.some(m=>!m.read))auth('ms_msg_read').catch(()=>{});
 }
 function draw(h){
   const by={};h.attempts.forEach(a=>(by[a.test_id]??=[]).push(a));
@@ -157,6 +160,8 @@ function draw(h){
     if(items.length)recHtml=`<section class="card assign rec"><h2>🎯 Что решать дальше</h2>${items.map(x=>`<div class="arow"><div class="grow"><b>${esc(x.t.title.split(' — ')[0])}</b><div class="muted">${esc(x.t.title.split(' — ').slice(1).join(' — '))} · ${esc(x.why)}</div></div><button type="button" class="ghost" data-t="${x.t.id}">Открыть</button></div>`).join('')}</section>`}
   const dset=new Set(h.attempts.map(a=>new Date(a.at).toDateString()));let streak=0;{const d=new Date();if(!dset.has(d.toDateString()))d.setDate(d.getDate()-1);while(dset.has(d.toDateString())){streak++;d.setDate(d.getDate()-1)}}
   const cheer=!solved.length?'Начни с любого теста — первый шаг самый важный 🚀':avg>=80?'Блестящий результат, так держать! 🏆':avg>=60?'Хороший ход, ещё немного — и будет отлично! 💪':'Каждый тест делает тебя сильнее. Разбирай ошибки! 🌱';
+  const mdate=x=>new Date(x).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const msgHtml=msgs.length?`<section class="card msgs"><h2>💬 Сообщения от учителя${msgs.some(m=>!m.read)?` <span class="badge new">новое: ${msgs.filter(m=>!m.read).length}</span>`:''}</h2>${msgs.slice(0,5).map(m=>`<div class="msg ${m.read?'':'unread'}">${m.pinned?'📌 ':''}${m.private?'<span class="muted">лично тебе · </span>':''}<span class="muted">${mdate(m.at)}</span><p>${esc(m.body).replace(/\n/g,'<br>')}</p></div>`).join('')}${msgs.length>5?`<details><summary class="muted">Ещё сообщения (${msgs.length-5})</summary>${msgs.slice(5).map(m=>`<div class="msg"><span class="muted">${mdate(m.at)}</span><p>${esc(m.body).replace(/\n/g,'<br>')}</p></div>`).join('')}</details>`:''}</section>`:'';
   let progHtml='';{const TT=Object.fromEntries(h.tests.map(t=>[t.id,t.title])),asc=h.attempts.slice().sort((a,b)=>new Date(a.at)-new Date(b.at)).slice(-20);
     if(asc.length>=2){const v=asc.map(pct),k=Math.min(5,Math.floor(v.length/2)),m=x=>x.reduce((a,b)=>a+b,0)/x.length,d=Math.round(m(v.slice(-k))-m(v.slice(-2*k,-k)));
       const tr=v.length>=4?(d>3?`📈 Растёшь: последние попытки на ${d}% лучше предыдущих`:d<-3?`📉 Последние попытки на ${-d}% слабее — разбери ошибки`:'➡️ Результат стабильный'):'Реши ещё несколько тестов — и тренд станет виден';
@@ -164,7 +169,7 @@ function draw(h){
   app.innerHTML=`<section class="summary"><div><h1>Привет, ${esc(session.name.split(' ')[0]||session.name)}! 👋</h1><p class="cheer">${cheer}</p><div class="chips2"><span class="pill">🔥 Серия: <b>${streak}</b> ${streak===1?'день':streak>=2&&streak<=4?'дня':'дней'}</span><span class="pill">⭐ Решено тестов: <b>${solved.length}</b></span></div>
   <div class="stats"><div><b>${solved.length}<small> / ${open.length}</small></b><span>тестов решено</span></div><div><b>${avg===null?'—':avg+'%'}</b><span>средний лучший результат</span></div><div><b>${levelStat}</b><span>${cat==='cert'?'примерный уровень':'итог'}</span></div></div></div>
   <div class="actions"><button type="button" id="rnd">🎲 Случайный тест<small>готовый вариант, сначала из нерешённых</small></button>${cat==='cert'?'<button type="button" id="mix">🧩 Новый вариант<small>45 заданий из разных тестов</small></button>':''}</div><p class="err" id="e"></p></section>
-  ${progHtml}${asgHtml}${recHtml}<p class="muted" style="margin:14px 0 4px">Выберите свой раздел:</p><div class="seg" id="cats">${chips.map(([k,n])=>`<button type="button" data-c="${k}" class="${k===cat?'on':''}">${n}</button>`).join('')}</div>
+  ${msgHtml}${progHtml}${asgHtml}${recHtml}<p class="muted" style="margin:14px 0 4px">Выберите свой раздел:</p><div class="seg" id="cats">${chips.map(([k,n])=>`<button type="button" data-c="${k}" class="${k===cat?'on':''}">${n}</button>`).join('')}</div>
   <div class="seg" id="seg" ${pathMode?'hidden':''}>${[['all','Все'],['new','Не решённые'],['done','Решённые']].map(([k,n])=>`<button type="button" data-f="${k}">${n}</button>`).join('')}</div>
   ${certHtml}${pathHtml}${pathMode?'<h2 class="sec">Проверь себя и повтори</h2>':''}${groups(pathMode?shown.filter(t=>CHK.has(t.topic)||t.rev||t.mix):cat==='cert'?shown.filter(t=>!CERT.some(c=>c.t===t.topic)):shown).map(g=>`<section class="grp"><h2 class="topic">${esc(g.name)} <small>${g.items.length}</small></h2><div class="tests">${g.items.map(card).join('')}</div></section>`).join('')}<p class="muted center" id="none" hidden>${cat==='all'?(h.tests.length?'Здесь пока пусто.':'Тестов пока нет.'):cnt(cat)?'Здесь пока пусто.':'Тесты для этого раздела скоро появятся.'}</p>`;
   const apply=()=>{let n=0;app.querySelectorAll('.test').forEach(c=>{c.hidden=show!=='all'&&c.dataset.s!==show;if(!c.hidden)n++});
@@ -446,6 +451,24 @@ const blockEv=e=>{if(!document.body.classList.contains('secure'))return;if(e.tar
 document.addEventListener('keydown',e=>{if(!document.body.classList.contains('secure'))return;const k=(e.key||'').toLowerCase();
   if((e.ctrlKey||e.metaKey)&&['p','s','u','a','c'].includes(k)&&!(e.target.closest&&e.target.closest('input')&&k!=='p'&&k!=='s'&&k!=='u'))e.preventDefault();
   if(k==='printscreen'){try{navigator.clipboard.writeText('')}catch(_){}}});
+
+async function msgsPage(){
+  const [d,list]=await Promise.all([auth('ms_dashboard'),auth('ms_msg_list')]);
+  const classes=[...new Set(d.students.map(s=>s.class))].sort();
+  const mdate=x=>new Date(x).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  const who=m=>m.user?`ученику ${esc(m.uname||'')}`:m.class?`классу ${esc(m.class)}`:'всем ученикам';
+  app.innerHTML=`<div class="card"><h2 style="margin-top:0">💬 Написать ученикам</h2>
+  <form id="mf" class="asg-f"><label>Кому<select id="mto"><option value="">Всем ученикам</option>${classes.map(c=>`<option value="c:${esc(c)}">Класс ${esc(c)}</option>`).join('')}<optgroup label="Одному ученику">${d.students.map(s=>`<option value="u:${s.id}">${esc(s.name)} · ${esc(s.class)}</option>`).join('')}</optgroup></select></label>
+  <label style="grid-column:1/-1">Сообщение<textarea id="mb" rows="4" maxlength="2000" placeholder="Например: завтра контрольная по дробям, повторите тесты 5.У3 и 5.У4"></textarea></label>
+  <label class="chk"><input type="checkbox" id="mp"> 📌 Закрепить сверху</label>
+  <button type="submit" id="ms">Отправить</button></form><p class="err" id="me"></p>
+  <p class="muted">Ученики увидят сообщение на главной странице сразу после входа.</p></div>
+  <div class="card"><h3>Отправленные (${list.length})</h3>${list.length?list.map(m=>`<div class="msg"><div class="row"><span class="grow">${m.pinned?'📌 ':''}<b>${who(m)}</b> <span class="muted">· ${mdate(m.at)}</span></span><span class="badge ${m.read>=m.to&&m.to?'ok':''}">прочитали ${m.read} из ${m.to}</span><button type="button" class="ghost" data-del="${m.id}">Удалить</button></div><p>${esc(m.body).replace(/\n/g,'<br>')}</p></div>`).join(''):'<p class="muted">Пока ничего не отправлено.</p>'}</div>`;
+  document.getElementById('mf').onsubmit=async e=>{e.preventDefault();const v=document.getElementById('mto').value,body=document.getElementById('mb').value.trim(),er=document.getElementById('me'),b=document.getElementById('ms');er.textContent='';
+    if(!body){er.textContent='Напишите текст сообщения';return}
+    b.disabled=true;try{await auth('ms_msg_send',{p_class:v.startsWith('c:')?v.slice(2):null,p_user:v.startsWith('u:')?+v.slice(2):null,p_body:body,p_pinned:document.getElementById('mp').checked});await msgsPage()}catch(x){er.textContent=x.message;b.disabled=false}};
+  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить сообщение у всех учеников?'))return;try{await auth('ms_msg_delete',{p_id:+b.dataset.del});await msgsPage()}catch(x){alert(x.message)}});
+}
 async function route(){
   secure(false);pad.hidden=true;document.body.classList.remove('kb');closeModal();header();
   const [page,arg,arg2]=location.hash.slice(1).split('/');
@@ -453,7 +476,7 @@ async function route(){
   if(!session)return authView(page==='register');
   try{
     if(page==='cert')await certPage(arg);else if(page==='topic')await topicPage(arg,decodeURIComponent(arg2||''));else if(page==='test')await solve(arg);else if(page==='result')await result(arg);
-    else if(page==='student'&&session.role==='teacher')await studentPage(arg);else if(page==='dash'&&session.role==='teacher')await dash();else await home();
+    else if(page==='student'&&session.role==='teacher')await studentPage(arg);else if(page==='dash'&&session.role==='teacher')await dash();else if(page==='msgs'&&session.role==='teacher')await msgsPage();else await home();
     window.scrollTo(0,0);
     if(restoreY!=null){const y=restoreY;restoreY=null;setTimeout(()=>window.scrollTo(0,y),60)}
     saveLast();
