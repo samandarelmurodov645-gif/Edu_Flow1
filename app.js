@@ -25,6 +25,18 @@ const mdl=s=>{const out=[];let ul=[],ex=[],tb=[];
 const inl=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
 const fmtT=n=>n==null?'—':n<60?n+' с':Math.floor(n/60)+' мин'+(n%60?' '+n%60+' с':'');
 const tOf=a=>a.active!=null?a.active:a.secs;
+const mn=sec=>sec>=3600?Math.floor(sec/3600)+' ч '+Math.round(sec%3600/60)+' мин':sec>=60?Math.round(sec/60)+' мин':sec+' с';
+function traceInfo(a){const tr=a.trace;if(!tr||!Array.isArray(tr.v)||!tr.v.length)return null;
+  const ev=Object.values(tr.a||{}).filter(x=>Array.isArray(x)&&x.length>=2).map(x=>({t:x[0],act:x[1]})).sort((p,q)=>p.t-q.t),end=new Date(a.at).getTime(),n=ev.length,fl=[];
+  const first=tr.v[0],total=Math.max(0,Math.round((end-first)/1000)),last=n?ev[n-1].t:null,idle=last==null?null:Math.round((end-last)/1000);
+  let burst=0;{let j=0;for(let i=0;i<n;i++){while(ev[i].t-ev[j].t>180000)j++;burst=Math.max(burst,i-j+1)}}
+  const gaps=ev.slice(1).map((e,i)=>e.act-ev[i].act).sort((p,q)=>p-q),med=gaps.length?gaps[Math.floor(gaps.length/2)]:null;
+  if(n>=6&&burst>=Math.max(6,Math.ceil(n*.7)))fl.push(`${burst} из ${n} ответов введены за 3 минуты — как будто переписывал готовое`);
+  if(n>=8&&med!==null&&med<4)fl.push(`между ответами в среднем ${med} с активной работы — без раздумий`);
+  if(idle!==null&&idle>=600&&tr.v.length>=2)fl.push(`после последнего ответа до сдачи ${mn(idle)}, заходов в тест: ${tr.v.length} — отметил, вышел и вернулся сдать`);
+  else if(tr.v.length>=3)fl.push(`заходов в тест: ${tr.v.length}`);
+  const act=a.active!=null?a.active:null;if(act!=null&&total>=900&&act<total*.25)fl.push(`от первого захода ${mn(total)}, а реально в тесте только ${mn(act)}`);
+  return{visits:tr.v.length,total,act,idle,burst,n,med,fl}}
 const isFast=a=>{const t=tOf(a);return t!=null&&t<(a.detail?a.detail.length:1)*4};
 const pct=(a)=>Math.round(a.score/a.max*1000)/10;
 // approximate: the real exam scores with the Rasch model; we apply its thresholds to the percentage
@@ -178,6 +190,8 @@ function preview(raw){if(!raw.trim())return{html:'',ok:false,empty:true};try{con
 async function solve(id){
   const t=await auth('ms_test',{p_test:+id}), key=`ms_draft_${session.login}_${id}`, ans=store.get(key)||{};
   const akey=`ms_act_${session.login}_${id}`;let act=+(store.get(akey)||0),lastInt=Date.now();
+  const trkey=`ms_tr_${session.login}_${id}`,tr=store.get(trkey)||{v:[],a:{}};if(!Array.isArray(tr.v))tr.v=[];if(!tr.a||typeof tr.a!=='object')tr.a={};tr.v.push(Date.now());if(tr.v.length>30)tr.v=tr.v.slice(-30);store.set(trkey,tr);
+  const rec=u=>{const e=tr.a[u];tr.a[u]=e?[e[0],e[1],Date.now(),act]:[Date.now(),act,Date.now(),act];store.set(trkey,tr)};
   const bump=()=>{lastInt=Date.now()};['keydown','pointerdown','scroll','touchstart','input'].forEach(ev=>window.addEventListener(ev,bump,{passive:true,capture:true}));
   const tick=setInterval(()=>{if(!document.getElementById('send')){clearInterval(tick);offAway();return}if(!document.hidden&&Date.now()-lastInt<60000){act++;if(act%5===0)store.set(akey,act)}},1000);
   // Защита: учёт выходов из вкладки, запрет копирования, водяной знак
@@ -208,8 +222,8 @@ async function solve(id){
   const nav=document.getElementById('nav'),tg=document.getElementById('toggle'),openNav=v=>{nav.hidden=!v;tg.setAttribute('aria-expanded',v);tg.textContent=v?'Задания ▴':'Задания ▾'};
   tg.onclick=()=>openNav(nav.hidden);
   app.querySelectorAll('[data-go]').forEach(a=>a.onclick=()=>{openNav(false);document.getElementById('q'+a.dataset.go).scrollIntoView({behavior:'smooth'})});
-  app.querySelectorAll('input[type=radio]').forEach(r=>r.onchange=()=>{ans[r.name.slice(1)]=r.value;store.set(key,ans);mark()});
-  app.querySelectorAll('input.ans').forEach(i=>{const out=i.nextElementSibling,upd=()=>{ans[i.dataset.u]=i.value;store.set(key,ans);out.innerHTML=preview(i.value).html;mark()};
+  app.querySelectorAll('input[type=radio]').forEach(r=>r.onchange=()=>{ans[r.name.slice(1)]=r.value;store.set(key,ans);rec(r.name.slice(1));mark()});
+  app.querySelectorAll('input.ans').forEach(i=>{const out=i.nextElementSibling,upd=()=>{ans[i.dataset.u]=i.value;store.set(key,ans);if(i.value.trim())rec(i.dataset.u);out.innerHTML=preview(i.value).html;mark()};
     i.oninput=upd;i.onpaste=e=>e.preventDefault();i.ondrop=e=>e.preventDefault();i.onfocus=()=>showPad(i);if(i.value)out.innerHTML=preview(i.value).html});
   mark();
   const submit=async ()=>{
@@ -221,7 +235,7 @@ async function solve(id){
     const ok=await ask(`<h3>Сдать тест?</h3>${left.length?`<p>Без полного ответа остались задания (нажмите на номер, чтобы вернуться):</p><div class="nav">${left.map(n=>`<a data-jump="${n}">${n}</a>`).join('')}</div>`:'<p>Вы ответили на все задания.</p>'}${unreadable.length?`<p class="err">Не читаются ответы: ${unreadable.join(', ')} — они будут засчитаны как неверные.</p>`:''}`,'Сдать');
     if(!ok)return;
     const btns=['send','send2'].map(i=>document.getElementById(i));btns.forEach(x=>x.disabled=true);
-    try{goBack();const r=await auth('ms_submit',{p_test:+id,p_answers:send,p_active:act,p_away:aw.n,p_awaysecs:aw.s});store.del(key);store.del(akey);store.del(wkey);offAway();clearInterval(tick);location.hash='result/'+r.id}
+    try{goBack();const r=await auth('ms_submit',{p_test:+id,p_answers:send,p_active:act,p_away:aw.n,p_awaysecs:aw.s,p_trace:tr});store.del(key);store.del(akey);store.del(wkey);store.del(trkey);offAway();clearInterval(tick);location.hash='result/'+r.id}
     catch(e){btns.forEach(x=>x.disabled=false);document.getElementById('e').textContent=e.message;document.getElementById('e').scrollIntoView({behavior:'smooth',block:'center'})}};
   document.getElementById('send').onclick=submit;document.getElementById('send2').onclick=submit;
 }
@@ -290,13 +304,15 @@ async function studentPage(id){
   const dtop={};Object.values(lastBy).forEach(x=>{const k=(T[x.test]&&T[x.test].topic)||'Другое',o=dtop[k]??={s:0,m:0,w:[]};o.s+=x.score;o.m+=x.max;o.w.push(x)});
   const dlist=Object.entries(dtop).map(([k,o])=>({k,p:Math.round(o.s/o.m*1000)/10,bad:o.m-o.s,m:o.m,w:o.w.slice().sort((x,y)=>pct(x)-pct(y))})).sort((x,y)=>x.p-y.p);
   const weakT=dlist.filter(x=>x.p<70).slice(0,3),again=Object.values(rep).filter(o=>o.n>=2).sort((x,y)=>y.n-x.n).slice(0,12);
+  const trs=a.map(x=>({x,ti:traceInfo(x)})).filter(o=>o.ti).slice(0,10);
+  const trHtml=a.length?`<div class="card table"><h3>⏱ Как ученик реально решал (последние попытки)</h3>${trs.length?`<table><tr><th>Когда</th><th>Тест</th><th>В тесте по-настоящему</th><th>От 1-го захода до сдачи</th><th>Заходов</th><th>Вне вкладки</th><th>Что заметно</th></tr>${trs.map(({x,ti})=>`<tr><td>${date(x.at)}</td><td><a href="#result/${x.id}">${esc(tnm(x.test).a)}</a></td><td><b>${ti.act!=null?mn(ti.act):'—'}</b></td><td>${mn(ti.total)}</td><td>${ti.visits}</td><td>${x.away?x.away+' раз, '+mn(x.awaysecs||0):'—'}</td><td>${ti.fl.length?`<span class="fast">${ti.fl.join('; ')}</span>`:'<span class="muted">ничего подозрительного</span>'}</td></tr>`).join('')}</table><p class="muted">«В тесте по-настоящему» — только время, когда вкладка открыта и ученик что-то нажимает или вводит. Перерывы и время вне сайта сюда не входят.</p>`:'<p class="muted">Подробный учёт хода решения включён недавно — данные появятся после новых попыток.</p>'}</div>`:'';
   const diag=a.length?`<div class="card diag"><h3>🎯 Где хромает ${esc(st.name.split(' ')[0])} — бить сюда</h3>${weakT.length?`<ol class="hit">${weakT.map(x=>`<li><b>${esc(x.k)}</b> — ${x.p}% верно (ошибок: ${x.bad} из ${x.m}). Начать с: ${x.w.filter(w=>pct(w)<70).slice(0,2).map(w=>`<a href="#result/${w.id}">${esc(tnm(w.test).a)}${tnm(w.test).b?' · '+esc(tnm(w.test).b):''} (${pct(w)}%)</a>`).join(', ')}</li>`).join('')}</ol>`:'<p class="muted">Явно слабых тем нет: везде от 70%. Можно давать более сложные тесты.</p>'}
    ${again.length?`<h4>Ошибки, которые повторяются (ошибся в 2+ попытках)</h4><table><tr><th>Тест</th><th>Задание</th><th>Раз ошибся</th><th></th></tr>${again.map(o=>`<tr><td>${esc(tnm(o.test).a)}${tnm(o.test).b?' <span class="muted">'+esc(tnm(o.test).b)+'</span>':''}</td><td>${esc(o.u)}</td><td><b class="fast">${o.n}</b></td><td><a href="#result/${o.at.id}">смотреть</a></td></tr>`).join('')}</table>`:''}
    <h4>Все темы по последним попыткам (точность по заданиям)</h4><table><tr><th>Тема</th><th>Верно</th><th>Тесты (последняя попытка → лучшая)</th></tr>${dlist.map(x=>`<tr><td>${esc(x.k)}</td><td><b class="${x.p<50?'fast':x.p<70?'mid':''}">${x.p}%</b></td><td>${x.w.map(w=>`<a href="#result/${w.id}">${esc(tnm(w.test).a)}</a> ${pct(w)}→${bestBy[w.test]}%`).join(' · ')}</td></tr>`).join('')}</table></div>`:'';
   app.innerHTML=`<p><a href="#dash">← К панели учителя</a></p>
   <div class="card"><h2 style="margin:0">${esc(st.name)}</h2><p class="muted">${esc(st.class)} · логин ${esc(st.login)}</p>
    <div class="stats"><div><b>${a.length}</b><span>попыток</span></div><div><b>${new Set(a.map(x=>x.test)).size}</b><span>разных тестов</span></div><div><b>${avg===null?'—':avg+'%'}</b><span>средний результат</span></div><div><b>${qn?Math.round(sec/qn*10)/10+' с':'—'}</b><span>в среднем на задание</span></div><div><b class="${fastN?'fast':''}">${fastN}</b><span>слишком быстрых ⚡</span></div></div></div>
-  ${diag}${a.length?`<div class="card"><h3>Динамика результатов</h3>${chart}<p class="muted">Каждая точка — попытка, пунктир — 70%. Оранжевые — слишком быстрые.</p></div>
+  ${diag}${trHtml}${a.length?`<div class="card"><h3>Динамика результатов</h3>${chart}<p class="muted">Каждая точка — попытка, пунктир — 70%. Оранжевые — слишком быстрые.</p></div>
   <div class="card table"><h3>По темам (лучший результат по каждому тесту)</h3><table><tr><th>Тема</th><th>Тестов</th><th>Средний %</th></tr>${topics.map(t=>`<tr><td>${esc(t.k)}</td><td>${t.n}</td><td><b class="${t.p<50?'fast':''}">${t.p}</b>${t.p<50?' — слабая тема':''}</td></tr>`).join('')}</table></div>
   <div class="card table"><h3>Все попытки</h3><table><tr><th>Когда</th><th>Тест</th><th>№</th><th>Балл</th><th>%</th><th>Время</th><th></th></tr>${a.map(x=>`<tr><td>${date(x.at)}</td><td>${esc(T[x.test]?T[x.test].title:x.test)}</td><td>${x.no}</td><td>${x.score}/${x.max}</td><td>${pct(x)}</td><td><span class="${isFast(x)?'fast':''}">${fmtT(tOf(x))}${isFast(x)?' ⚡':''}</span></td><td><a href="#result/${x.id}">открыть</a></td></tr>`).join('')}</table></div>`:'<div class="card"><p class="muted">Этот ученик пока ничего не решал.</p></div>'}`;
 }
@@ -321,7 +337,7 @@ async function dash(){
   const worst=Object.values(hard).filter(h=>h.bad).sort((a,b)=>b.bad/b.n-a.bad/a.n||b.n-a.n).slice(0,20);
   const series=new Set();{const g={};d.attempts.forEach(a=>(g[a.user+'|'+a.test]??=[]).push(new Date(a.at).getTime()));
     d.attempts.forEach(a=>{const t=new Date(a.at).getTime();if(g[a.user+'|'+a.test].filter(x=>Math.abs(x-t)<=18e5).length>=3)series.add(a.id)})}
-  const why=a=>{const r=[];if(isFast(a))r.push(pct(a)>=60?'очень быстро и почти без ошибок':'очень быстро — похоже, нажимал наугад');if(series.has(a.id))r.push('3+ попытки подряд за 30 минут');return r};
+  const why=a=>{const r=[];if(isFast(a))r.push(pct(a)>=60?'очень быстро и почти без ошибок':'очень быстро — похоже, нажимал наугад');if(series.has(a.id))r.push('3+ попытки подряд за 30 минут');const ti=traceInfo(a);if(ti)r.push(...ti.fl);return r};
   const sus=attempts.filter(a=>now-new Date(a.at).getTime()<7*DAY&&why(a).length).slice(0,30);
   const done=(as,st)=>d.attempts.some(a=>a.user===st.id&&a.test===as.test&&new Date(a.at)>=new Date(as.at));
   const asgs=d.assignments||[],nonMix=d.tests.filter(t=>!t.mix);
