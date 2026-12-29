@@ -186,6 +186,7 @@ function draw(h){
     try{const r=await auth('ms_mix');if(started)store.del(`ms_draft_${session.login}_${started.id}`);location.hash='test/'+r.id}
     catch(e){mx.disabled=false;document.getElementById('e').textContent=e.message}};
   document.getElementById('rnd').onclick=()=>{const fresh=open.filter(t=>!by[t.id]),pool=fresh.length?fresh:open;if(pool.length)location.hash='test/'+pool[Math.floor(Math.random()*pool.length)].id;else document.getElementById('e').textContent='В этом разделе пока нет тестов'};
+  fold(app);
 }
 
 // ---------- solving
@@ -458,7 +459,7 @@ document.addEventListener('keydown',e=>{if(!document.body.classList.contains('se
 
 function fold(root,shut=/Решения|ошибаются|Все попытки|По темам|Динамика|Тесты и новые|Скачать|Все темы|Отправленные|Ученики|Ошибки, которые/){
   const ds=store.get('ms_fold')||{};
-  [...root.children].forEach(c=>{if(!c.classList.contains('card')||c.querySelector(':scope > .stats'))return;const h=c.querySelector(':scope > h2, :scope > h3');if(!h)return;
+  [...root.children].forEach(c=>{if(c.tagName==='DETAILS'||!(c.classList.contains('card')||c.tagName==='SECTION')||c.classList.contains('summary')||c.classList.contains('solvebar'))return;const h=c.querySelector(':scope > h1, :scope > h2, :scope > h3');if(!h)return;
     const key=h.textContent.replace(/[0-9]+/g,'#').trim().slice(0,40),d=document.createElement('details'),sm=document.createElement('summary');
     d.className=c.className+' fold';d.open=key in ds?!!ds[key]:!shut.test(h.textContent);sm.appendChild(h);d.appendChild(sm);while(c.firstChild)d.appendChild(c.firstChild);c.replaceWith(d);
     sm.onclick=()=>setTimeout(()=>{const m=store.get('ms_fold')||{};m[key]=d.open;store.set('ms_fold',m)},0)})}
@@ -488,6 +489,7 @@ async function route(){
   try{
     if(page==='cert')await certPage(arg);else if(page==='topic')await topicPage(arg,decodeURIComponent(arg2||''));else if(page==='test')await solve(arg);else if(page==='result')await result(arg);
     else if(page==='student'&&session.role==='teacher')await studentPage(arg);else if(page==='dash'&&session.role==='teacher')await dash();else if(page==='msgs'&&session.role==='teacher')await msgsPage();else await home();
+    if(page!=='test'&&page!=='result')fold(app);
     window.scrollTo(0,0);
     if(restoreY!=null){const y=restoreY;restoreY=null;setTimeout(()=>window.scrollTo(0,y),60)}
     saveLast();
