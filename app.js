@@ -320,6 +320,7 @@ async function studentPage(id){
   ${diag}${trHtml}${a.length?`<div class="card"><h3>Динамика результатов</h3>${chart}<p class="muted">Каждая точка — попытка, пунктир — 70%. Оранжевые — слишком быстрые.</p></div>
   <div class="card table"><h3>По темам (лучший результат по каждому тесту)</h3><table><tr><th>Тема</th><th>Тестов</th><th>Средний %</th></tr>${topics.map(t=>`<tr><td>${esc(t.k)}</td><td>${t.n}</td><td><b class="${t.p<50?'fast':''}">${t.p}</b>${t.p<50?' — слабая тема':''}</td></tr>`).join('')}</table></div>
   <div class="card table"><h3>Все попытки</h3><table><tr><th>Когда</th><th>Тест</th><th>№</th><th>Балл</th><th>%</th><th>Время</th><th></th></tr>${a.map(x=>`<tr><td>${date(x.at)}</td><td>${esc(T[x.test]?T[x.test].title:x.test)}</td><td>${x.no}</td><td>${x.score}/${x.max}</td><td>${pct(x)}</td><td><span class="${isFast(x)?'fast':''}">${fmtT(tOf(x))}${isFast(x)?' ⚡':''}</span></td><td><a href="#result/${x.id}">открыть</a></td></tr>`).join('')}</table></div>`:'<div class="card"><p class="muted">Этот ученик пока ничего не решал.</p></div>'}`;
+  fold(app);
 }
 function csv(name,rows){
   const cell=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s)&&!/^-?\d+([.,]\d+)?$/.test(s))s="'"+s;return /[";\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
@@ -381,6 +382,7 @@ async function dash(){
     csv('otchet-nedelya.csv',[['Имя','Класс','Попыток за 7 дней','Разных тестов','Средний %','Активное время, мин','Сек на задание (в среднем)','Подозрительных','Последний раз'],...students.map(s=>{const a=wk.filter(x=>x.user===s.id),all=d.attempts.filter(x=>x.user===s.id),tt=a.filter(x=>tOf(x)!=null),sec=tt.reduce((m,x)=>m+tOf(x),0),q=tt.reduce((m,x)=>m+x.detail.length,0);
       return[s.name,s.class,a.length,new Set(a.map(x=>x.test)).size,a.length?Math.round(a.reduce((m,x)=>m+pct(x),0)/a.length*10)/10:'',Math.round(sec/6)/10,q?Math.round(sec/q*10)/10:'',a.filter(x=>why(x).length).length,all.length?date(all[0].at):'нет']})])};
   document.getElementById('cl').onchange=e=>{filter=e.target.value;dash()};
+  fold(app);
   document.getElementById('c1').onclick=()=>csv('ucheniki.csv',[['Имя','Класс','Логин','Разных тестов','Попыток','Средний %','Лучший %','Последний раз'],...students.map(s=>{const x=stat(s);return[s.name,s.class,s.login,x.tests,x.n,x.avg,x.best,x.last]})]);
   document.getElementById('c2').onclick=()=>csv('popytki.csv',[['Дата','Имя','Класс','Логин','Тест','Попытка','Балл','Максимум','%','Активное время, сек','С момента открытия, сек','Уровень'],...attempts.map(a=>[date(a.at),U[a.user].name,U[a.user].class,U[a.user].login,T[a.test],a.no,a.score,a.max,pct(a),a.active==null?'':a.active,a.secs==null?'':a.secs,lvl(K[a.test],pct(a))])]);
   document.getElementById('c3').onclick=()=>csv('otvety.csv',[['Дата','Имя','Класс','Тест','Попытка','Задание','Ответ ученика','Верно'],...attempts.flatMap(a=>a.detail.map(x=>[date(a.at),U[a.user].name,U[a.user].class,T[a.test],a.no,x.u,x.given??'',x.ok?1:0]))]);
@@ -454,6 +456,12 @@ document.addEventListener('keydown',e=>{if(!document.body.classList.contains('se
   if((e.ctrlKey||e.metaKey)&&['p','s','u','a','c'].includes(k)&&!(e.target.closest&&e.target.closest('input')&&k!=='p'&&k!=='s'&&k!=='u'))e.preventDefault();
   if(k==='printscreen'){try{navigator.clipboard.writeText('')}catch(_){}}});
 
+function fold(root,shut=/Решения|ошибаются|Все попытки|По темам|Динамика|Тесты и новые|Скачать|Все темы|Отправленные|Ученики|Ошибки, которые/){
+  const ds=store.get('ms_fold')||{};
+  [...root.children].forEach(c=>{if(!c.classList.contains('card')||c.querySelector(':scope > .stats'))return;const h=c.querySelector(':scope > h2, :scope > h3');if(!h)return;
+    const key=h.textContent.replace(/[0-9]+/g,'#').trim().slice(0,40),d=document.createElement('details'),sm=document.createElement('summary');
+    d.className=c.className+' fold';d.open=key in ds?!!ds[key]:!shut.test(h.textContent);sm.appendChild(h);d.appendChild(sm);while(c.firstChild)d.appendChild(c.firstChild);c.replaceWith(d);
+    sm.onclick=()=>setTimeout(()=>{const m=store.get('ms_fold')||{};m[key]=d.open;store.set('ms_fold',m)},0)})}
 async function msgsPage(){
   const [d,list]=await Promise.all([auth('ms_dashboard'),auth('ms_msg_list')]);
   const classes=[...new Set(d.students.map(s=>s.class))].sort();
@@ -470,6 +478,7 @@ async function msgsPage(){
     if(!body){er.textContent='Напишите текст сообщения';return}
     b.disabled=true;try{await auth('ms_msg_send',{p_class:v.startsWith('c:')?v.slice(2):null,p_user:v.startsWith('u:')?+v.slice(2):null,p_body:body,p_pinned:document.getElementById('mp').checked});await msgsPage()}catch(x){er.textContent=x.message;b.disabled=false}};
   app.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить сообщение у всех учеников?'))return;try{await auth('ms_msg_delete',{p_id:+b.dataset.del});await msgsPage()}catch(x){alert(x.message)}});
+  fold(app);
 }
 async function route(){
   secure(false);pad.hidden=true;document.body.classList.remove('kb');closeModal();header();
